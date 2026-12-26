@@ -354,7 +354,7 @@ final class AppState: ObservableObject {
             let item = queue[index]
             switch item.action {
             case .download, .install:
-                let result = await DownloadService.download(item: item) { [weak self] fraction in
+                let result = await DownloadService.download(item: item) { [weak self] (fraction: Double) in
                     Task { @MainActor in
                         guard let self = self,
                               let pos = self.queue.firstIndex(where: { $0.id == item.id }) else { return }
@@ -373,11 +373,11 @@ final class AppState: ObservableObject {
                         queue[index].format = SourceService.pathExtension(of: fileURL.lastPathComponent) == "tipa" ? .tipa : .ipa
                         queue[index].downloadURL = fileURL.absoluteString
                     case .failure(let message):
-                        queue[index].errorMessage = message
+                        queue[index].errorMessage = message.localizedDescription
                         try? FileManager.default.removeItem(at: fileURL)
                     }
                 case .failure(let message):
-                    queue[index].errorMessage = message
+                    queue[index].errorMessage = message.localizedDescription
                 }
 
             case .uninstall:
@@ -389,7 +389,7 @@ final class AppState: ObservableObject {
                     case .success:
                         queue[index].action = .finished
                     case .failure(let message):
-                        queue[index].errorMessage = message
+                        queue[index].errorMessage = message.localizedDescription
                     }
                 }
 
@@ -415,7 +415,7 @@ final class AppState: ObservableObject {
             installedApps = InstalledAppsService.installedApps()
             alert = AppAlert(title: "已卸载", message: "已卸载「\(app.name)」。")
         case .failure(let message):
-            alert = AppAlert(title: "卸载失败", message: message)
+            alert = AppAlert(title: "卸载失败", message: message.localizedDescription)
         }
     }
 

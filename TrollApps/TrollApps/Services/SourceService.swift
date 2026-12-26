@@ -259,8 +259,8 @@ enum SourceService {
             }
             for (offset, job) in batch.enumerated() {
                 guard let resolution = results[offset] ?? nil else { continue }
-                resolved[job.appIndex].versions[job.versionIndex].preferredDownloadURL = resolution.url
-                resolved[job.appIndex].versions[job.versionIndex].resolvedFormat = resolution.format
+                resolved[job.appIndex].versions[job.versionIndex].preferredDownloadURL = resolution.0
+                resolved[job.appIndex].versions[job.versionIndex].resolvedFormat = resolution.1
             }
             index = end
         }

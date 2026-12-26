@@ -13,7 +13,7 @@ int TASpawnRoot(NSString *path, NSArray<NSString *> *arguments);
 
 /// Runtime lookup of installed application bundle URLs via LSApplicationWorkspace.
 /// Returns an empty array if the private API is unavailable.
-NSArray<NSURL *> *TAAllInstalledBundleURLs(void);
+NSArray<NSURL *> * _Nonnull TAAllInstalledBundleURLs(void);
 
 /// Resolves /.../TrollStore.app/trollstorehelper, or nil when TrollStore is absent.
 NSString * _Nullable TATrollStoreHelperPath(void);

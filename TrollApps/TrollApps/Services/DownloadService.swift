@@ -11,7 +11,7 @@ import Foundation
 enum DownloadService {
 
     static func download(item: QueueItem,
-                         onProgress: @escaping (Double) -> Void) async -> Result<URL, String> {
+                         onProgress: @escaping (Double) -> Void) async -> Result<URL, AppError> {
         var candidates: [(String, PackageFormat)] = []
         if let primary = item.downloadURL.map({ SourceService.normalizeURL($0) }), !primary.isEmpty {
             let format: PackageFormat = item.format
@@ -24,7 +24,7 @@ enum DownloadService {
         }
 
         guard !candidates.isEmpty else {
-            return .failure("软件源未提供下载地址")
+            return .failure(AppError("软件源未提供下载地址"))
         }
 
         for (index, candidate) in candidates.enumerated() {
@@ -38,10 +38,10 @@ enum DownloadService {
                     onProgress(0)
                     continue
                 }
-                return .failure("下载失败：\(error.localizedDescription)")
+                return .failure(AppError("下载失败：\(error.localizedDescription)"))
             }
         }
-        return .failure("下载失败：没有可用的安装包")
+        return .failure(AppError("下载失败：没有可用的安装包"))
     }
 
     private static func performDownload(_ urlString: String,

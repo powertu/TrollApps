@@ -11,9 +11,9 @@ import UIKit
 enum InstalledAppsService {
 
     static func installedApps() -> [InstalledApp] {
-        let bundleURLs = TAAllInstalledBundleURLs()
+        let bundleURLs = TAAllInstalledBundleURLs() ?? []
         let scale = UIScreen.main.scale
-        let iconFormat = UIDevice.current.userInterfaceIdiom == .pad ? 8 : 10
+        let iconFormat: Int32 = UIDevice.current.userInterfaceIdiom == .pad ? 8 : 10
         var apps: [InstalledApp] = []
 
         for bundleURL in bundleURLs {

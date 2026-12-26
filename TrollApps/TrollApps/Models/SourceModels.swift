@@ -91,17 +91,17 @@ struct AppVersion: Codable, Identifiable, Hashable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        absoluteVersion = c.decodeIfPresent(String.self, forKey: .absoluteVersion)
-        version = c.decodeIfPresent(String.self, forKey: .version) ?? ""
-        date = c.decodeIfPresent(String.self, forKey: .date)
-        localizedDescription = c.decodeIfPresent(String.self, forKey: .localizedDescription)
-        downloadURL = c.decodeIfPresent(String.self, forKey: .downloadURL) ?? ""
-        size = c.decodeIfPresent(StringOrDouble.self, forKey: .size)
-        minOSVersion = c.decodeIfPresent(String.self, forKey: .minOSVersion)
-        maxOSVersion = c.decodeIfPresent(String.self, forKey: .maxOSVersion)
-        tipaURL = c.decodeIfPresent(String.self, forKey: .tipaURL)
-        tipaDownloadURL = c.decodeIfPresent(String.self, forKey: .tipaDownloadURL)
-        downloadURLTipa = c.decodeIfPresent(String.self, forKey: .downloadURLTipa)
+        absoluteVersion = try c.decodeIfPresent(String.self, forKey: .absoluteVersion)
+        version = try c.decodeIfPresent(String.self, forKey: .version) ?? ""
+        date = try c.decodeIfPresent(String.self, forKey: .date)
+        localizedDescription = try c.decodeIfPresent(String.self, forKey: .localizedDescription)
+        downloadURL = try c.decodeIfPresent(String.self, forKey: .downloadURL) ?? ""
+        size = try c.decodeIfPresent(StringOrDouble.self, forKey: .size)
+        minOSVersion = try c.decodeIfPresent(String.self, forKey: .minOSVersion)
+        maxOSVersion = try c.decodeIfPresent(String.self, forKey: .maxOSVersion)
+        tipaURL = try c.decodeIfPresent(String.self, forKey: .tipaURL)
+        tipaDownloadURL = try c.decodeIfPresent(String.self, forKey: .tipaDownloadURL)
+        downloadURLTipa = try c.decodeIfPresent(String.self, forKey: .downloadURLTipa)
 
         var urls: [String] = []
         if let primary = try? c.decodeIfPresent([String].self, forKey: .extraDownloadURLs) {
@@ -182,22 +182,22 @@ struct RepoApp: Codable, Identifiable, Hashable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        name = c.decodeIfPresent(String.self, forKey: .name) ?? "未知应用"
-        subtitle = c.decodeIfPresent(String.self, forKey: .subtitle)
-        bundleIdentifier = c.decodeIfPresent(String.self, forKey: .bundleIdentifier)
-        version = c.decodeIfPresent(String.self, forKey: .version)
-        versionDate = c.decodeIfPresent(String.self, forKey: .versionDate)
-        size = c.decodeIfPresent(StringOrDouble.self, forKey: .size)
-        downloadURL = c.decodeIfPresent(String.self, forKey: .downloadURL)
-        tipaURL = c.decodeIfPresent(String.self, forKey: .tipaURL)
-        developerName = c.decodeIfPresent(String.self, forKey: .developerName)
-        localizedDescription = c.decodeIfPresent(String.self, forKey: .localizedDescription)
-        tintColor = c.decodeIfPresent(String.self, forKey: .tintColor)
-        iconURL = c.decodeIfPresent(String.self, forKey: .iconURL) ?? ""
-        let modern = c.decodeIfPresent([String].self, forKey: .screenshotURLs) ?? []
-        let legacy = c.decodeIfPresent([String].self, forKey: .screenshots) ?? []
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? "未知应用"
+        subtitle = try c.decodeIfPresent(String.self, forKey: .subtitle)
+        bundleIdentifier = try c.decodeIfPresent(String.self, forKey: .bundleIdentifier)
+        version = try c.decodeIfPresent(String.self, forKey: .version)
+        versionDate = try c.decodeIfPresent(String.self, forKey: .versionDate)
+        size = try c.decodeIfPresent(StringOrDouble.self, forKey: .size)
+        downloadURL = try c.decodeIfPresent(String.self, forKey: .downloadURL)
+        tipaURL = try c.decodeIfPresent(String.self, forKey: .tipaURL)
+        developerName = try c.decodeIfPresent(String.self, forKey: .developerName)
+        localizedDescription = try c.decodeIfPresent(String.self, forKey: .localizedDescription)
+        tintColor = try c.decodeIfPresent(String.self, forKey: .tintColor)
+        iconURL = try c.decodeIfPresent(String.self, forKey: .iconURL) ?? ""
+        let modern = try c.decodeIfPresent([String].self, forKey: .screenshotURLs) ?? []
+        let legacy = try c.decodeIfPresent([String].self, forKey: .screenshots) ?? []
         screenshotURLs = modern.isEmpty ? legacy : modern
-        versions = c.decodeIfPresent([AppVersion].self, forKey: .versions) ?? []
+        versions = try c.decodeIfPresent([AppVersion].self, forKey: .versions) ?? []
     }
 
     func encode(to encoder: Encoder) throws {
@@ -255,13 +255,13 @@ struct Repo: Codable, Identifiable, Hashable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        name = c.decodeIfPresent(String.self, forKey: .name)
-        website = c.decodeIfPresent(String.self, forKey: .website)
-        iconURL = c.decodeIfPresent(String.self, forKey: .iconURL)
-        headerURL = c.decodeIfPresent(String.self, forKey: .headerURL)
-        featuredApps = c.decodeIfPresent([String].self, forKey: .featuredApps)
-        tintColor = c.decodeIfPresent(String.self, forKey: .tintColor)
-        apps = c.decodeIfPresent([RepoApp].self, forKey: .apps) ?? []
+        name = try c.decodeIfPresent(String.self, forKey: .name)
+        website = try c.decodeIfPresent(String.self, forKey: .website)
+        iconURL = try c.decodeIfPresent(String.self, forKey: .iconURL)
+        headerURL = try c.decodeIfPresent(String.self, forKey: .headerURL)
+        featuredApps = try c.decodeIfPresent([String].self, forKey: .featuredApps)
+        tintColor = try c.decodeIfPresent(String.self, forKey: .tintColor)
+        apps = try c.decodeIfPresent([RepoApp].self, forKey: .apps) ?? []
     }
 
     func encode(to encoder: Encoder) throws {
@@ -364,4 +364,12 @@ struct UpdateCandidate: Identifiable, Hashable {
     let format: PackageFormat
 
     var displayName: String { app.name }
+}
+
+// MARK: - App error
+
+struct AppError: LocalizedError {
+    let message: String
+    init(_ message: String) { self.message = message }
+    var errorDescription: String? { message }
 }

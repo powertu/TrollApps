@@ -12,7 +12,7 @@ struct AddSourceView: View {
 
     var body: some View {
         Form {
-            Section("添加软件源", footer: Text("支持 JSON 软件源地址、repo[Base64] 分享码，或 trollapps://add?url= 链接。")) {
+            Section {
                 TextField("https://example.com/apps.json", text: $urlText)
                     .keyboardType(.URL)
                     .textInputAutocapitalization(.never)
@@ -35,6 +35,10 @@ struct AddSourceView: View {
                     guard let text = UIPasteboard.general.string, !text.isEmpty else { return }
                     urlText = text
                 }
+            } header: {
+                Text("添加软件源")
+            } footer: {
+                Text("支持 JSON 软件源地址、repo[Base64] 分享码，或 trollapps://add?url= 链接。")
             }
         }
         .navigationTitle("添加软件源")
