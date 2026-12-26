@@ -1,0 +1,48 @@
+//
+//  ViewHelpers.swift
+//  Safe subscripts and small view utilities.
+//
+
+import SwiftUI
+
+extension Array {
+    subscript(safe index: Int) -> Element? {
+        guard index >= 0, index < count else { return nil }
+        return self[index]
+    }
+}
+
+extension Color {
+    init?(hex: String) {
+        var sanitized = hex.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "#", with: "")
+        guard sanitized.count == 6 || sanitized.count == 8 else { return nil }
+        var rgb: UInt64 = 0
+        guard Scanner(string: sanitized).scanHexInt64(&rgb) else { return nil }
+        let r = Double((rgb >> 16) & 0xFF) / 255.0
+        let g = Double((rgb >> 8) & 0xFF) / 255.0
+        let b = Double(rgb & 0xFF) / 255.0
+        let a = sanitized.count == 8 ? Double((rgb >> 24) & 0xFF) / 255.0 : 1.0
+        self.init(.sRGB, red: r, green: g, blue: b, opacity: a)
+    }
+}
+
+struct CardBackground: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Color(.secondarySystemGroupedBackground))
+            )
+    }
+}
+
+extension View {
+    func cardStyle() -> some View {
+        modifier(CardBackground())
+    }
+}
+
+struct SettingsRoute: Hashable {}

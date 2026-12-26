@@ -1,0 +1,367 @@
+//
+//  SourceModels.swift
+//  TrollApps
+//
+//  Lenient, AltStore/TrollApps-compatible source models.
+//  All decoding is defensive so a single malformed source can never take down the app.
+//
+
+import Foundation
+import UIKit
+
+// MARK: - Flexible numeric/string scalar
+
+enum StringOrDouble: Codable, Equatable, Hashable {
+    case string(String)
+    case double(Double)
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if container.decodeNil() {
+            self = .string("")
+            return
+        }
+        if let value = try? container.decode(Double.self), value.isFinite {
+            self = .double(value)
+        } else if let value = try? container.decode(String.self) {
+            self = .string(value)
+        } else {
+            self = .string("")
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .string(let value): try container.encode(value)
+        case .double(let value): try container.encode(value)
+        }
+    }
+
+    var stringValue: String {
+        switch self {
+        case .string(let value): return value
+        case .double(let value):
+            return value.rounded() == value ? String(Int(value)) : String(value)
+        }
+    }
+}
+
+// MARK: - Package format
+
+enum PackageFormat: String, Codable, CaseIterable, Hashable {
+    case tipa
+    case ipa
+
+    var displayName: String { rawValue.uppercased() }
+}
+
+// MARK: - Version
+
+struct AppVersion: Codable, Identifiable, Hashable {
+    var id: String { "\(version)|\(downloadURL)" }
+
+    var absoluteVersion: String?
+    var version: String
+    var date: String?
+    var localizedDescription: String?
+    var downloadURL: String
+    var size: StringOrDouble?
+    var minOSVersion: String?
+    var maxOSVersion: String?
+
+    /// Optional explicit .tipa fields used by community sources.
+    var tipaURL: String?
+    var tipaDownloadURL: String?
+    var downloadURLTipa: String?
+    var extraDownloadURLs: [String]
+
+    /// Resolved by SourceService when refreshing sources (nil until resolved).
+    var preferredDownloadURL: String?
+    var resolvedFormat: PackageFormat?
+
+    enum CodingKeys: String, CodingKey {
+        case absoluteVersion, version, date, localizedDescription, downloadURL, size
+        case minOSVersion, maxOSVersion
+        case tipaURL, tipaDownloadURL, downloadURLTipa
+        case extraDownloadURLs = "downloadURLs"
+        case alternativeDownloadURLs
+        case preferredDownloadURL, resolvedFormat
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        absoluteVersion = c.decodeIfPresent(String.self, forKey: .absoluteVersion)
+        version = c.decodeIfPresent(String.self, forKey: .version) ?? ""
+        date = c.decodeIfPresent(String.self, forKey: .date)
+        localizedDescription = c.decodeIfPresent(String.self, forKey: .localizedDescription)
+        downloadURL = c.decodeIfPresent(String.self, forKey: .downloadURL) ?? ""
+        size = c.decodeIfPresent(StringOrDouble.self, forKey: .size)
+        minOSVersion = c.decodeIfPresent(String.self, forKey: .minOSVersion)
+        maxOSVersion = c.decodeIfPresent(String.self, forKey: .maxOSVersion)
+        tipaURL = c.decodeIfPresent(String.self, forKey: .tipaURL)
+        tipaDownloadURL = c.decodeIfPresent(String.self, forKey: .tipaDownloadURL)
+        downloadURLTipa = c.decodeIfPresent(String.self, forKey: .downloadURLTipa)
+
+        var urls: [String] = []
+        if let primary = try? c.decodeIfPresent([String].self, forKey: .extraDownloadURLs) {
+            urls.append(contentsOf: primary)
+        }
+        if let alt = try? c.decodeIfPresent([String].self, forKey: .alternativeDownloadURLs) {
+            urls.append(contentsOf: alt)
+        }
+        extraDownloadURLs = urls
+        preferredDownloadURL = nil
+        resolvedFormat = nil
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(absoluteVersion, forKey: .absoluteVersion)
+        try c.encode(version, forKey: .version)
+        try c.encodeIfPresent(date, forKey: .date)
+        try c.encodeIfPresent(localizedDescription, forKey: .localizedDescription)
+        try c.encode(downloadURL, forKey: .downloadURL)
+        try c.encodeIfPresent(size, forKey: .size)
+        try c.encodeIfPresent(minOSVersion, forKey: .minOSVersion)
+        try c.encodeIfPresent(maxOSVersion, forKey: .maxOSVersion)
+        try c.encodeIfPresent(tipaURL, forKey: .tipaURL)
+        try c.encodeIfPresent(tipaDownloadURL, forKey: .tipaDownloadURL)
+        try c.encodeIfPresent(downloadURLTipa, forKey: .downloadURLTipa)
+        if !extraDownloadURLs.isEmpty { try c.encode(extraDownloadURLs, forKey: .extraDownloadURLs) }
+        try c.encodeIfPresent(preferredDownloadURL, forKey: .preferredDownloadURL)
+        try c.encodeIfPresent(resolvedFormat, forKey: .resolvedFormat)
+    }
+
+    init(version: String = "",
+         date: String? = nil,
+         localizedDescription: String? = nil,
+         downloadURL: String = "",
+         size: StringOrDouble? = nil,
+         tipaURL: String? = nil,
+         extraDownloadURLs: [String] = []) {
+        self.version = version
+        self.date = date
+        self.localizedDescription = localizedDescription
+        self.downloadURL = downloadURL
+        self.size = size
+        self.tipaURL = tipaURL
+        self.extraDownloadURLs = extraDownloadURLs
+    }
+
+    var displayVersion: String {
+        (absoluteVersion?.isEmpty == false ? absoluteVersion : version) ?? "未知版本"
+    }
+}
+
+// MARK: - Application
+
+struct RepoApp: Codable, Identifiable, Hashable {
+    var id: String { bundleIdentifier ?? name }
+
+    var name: String
+    var subtitle: String?
+    var bundleIdentifier: String?
+    var version: String?
+    var versionDate: String?
+    var size: StringOrDouble?
+    var downloadURL: String?
+    var tipaURL: String?
+    var developerName: String?
+    var localizedDescription: String?
+    var tintColor: String?
+    var iconURL: String
+    var screenshotURLs: [String]
+    var versions: [AppVersion]
+
+    enum CodingKeys: String, CodingKey {
+        case name, subtitle, bundleIdentifier, version, versionDate, size
+        case downloadURL, tipaURL, developerName, localizedDescription, tintColor
+        case iconURL, screenshotURLs, screenshots, versions
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = c.decodeIfPresent(String.self, forKey: .name) ?? "未知应用"
+        subtitle = c.decodeIfPresent(String.self, forKey: .subtitle)
+        bundleIdentifier = c.decodeIfPresent(String.self, forKey: .bundleIdentifier)
+        version = c.decodeIfPresent(String.self, forKey: .version)
+        versionDate = c.decodeIfPresent(String.self, forKey: .versionDate)
+        size = c.decodeIfPresent(StringOrDouble.self, forKey: .size)
+        downloadURL = c.decodeIfPresent(String.self, forKey: .downloadURL)
+        tipaURL = c.decodeIfPresent(String.self, forKey: .tipaURL)
+        developerName = c.decodeIfPresent(String.self, forKey: .developerName)
+        localizedDescription = c.decodeIfPresent(String.self, forKey: .localizedDescription)
+        tintColor = c.decodeIfPresent(String.self, forKey: .tintColor)
+        iconURL = c.decodeIfPresent(String.self, forKey: .iconURL) ?? ""
+        let modern = c.decodeIfPresent([String].self, forKey: .screenshotURLs) ?? []
+        let legacy = c.decodeIfPresent([String].self, forKey: .screenshots) ?? []
+        screenshotURLs = modern.isEmpty ? legacy : modern
+        versions = c.decodeIfPresent([AppVersion].self, forKey: .versions) ?? []
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(name, forKey: .name)
+        try c.encodeIfPresent(subtitle, forKey: .subtitle)
+        try c.encodeIfPresent(bundleIdentifier, forKey: .bundleIdentifier)
+        try c.encodeIfPresent(version, forKey: .version)
+        try c.encodeIfPresent(versionDate, forKey: .versionDate)
+        try c.encodeIfPresent(size, forKey: .size)
+        try c.encodeIfPresent(downloadURL, forKey: .downloadURL)
+        try c.encodeIfPresent(tipaURL, forKey: .tipaURL)
+        try c.encodeIfPresent(developerName, forKey: .developerName)
+        try c.encodeIfPresent(localizedDescription, forKey: .localizedDescription)
+        try c.encodeIfPresent(tintColor, forKey: .tintColor)
+        try c.encode(iconURL, forKey: .iconURL)
+        if !screenshotURLs.isEmpty { try c.encode(screenshotURLs, forKey: .screenshotURLs) }
+        try c.encode(versions, forKey: .versions)
+    }
+
+    /// Versions in source order, with top-level fields synthesized at index 0
+    /// when they describe a download not already present in `versions`.
+    var availableVersions: [AppVersion] {
+        var result = versions
+        if let url = downloadURL, !url.isEmpty, result.first?.downloadURL != url {
+            let synthesized = AppVersion(version: version ?? "",
+                                         date: versionDate,
+                                         localizedDescription: localizedDescription,
+                                         downloadURL: url,
+                                         size: size,
+                                         tipaURL: tipaURL)
+            result.insert(synthesized, at: 0)
+        }
+        return result
+    }
+
+    var latestVersion: AppVersion? { availableVersions.first }
+}
+
+// MARK: - Repository
+
+struct Repo: Codable, Identifiable, Hashable {
+    var id: String { name ?? "UNNAMED_REPO" }
+    var name: String?
+    var website: String?
+    var iconURL: String?
+    var headerURL: String?
+    var featuredApps: [String]?
+    var tintColor: String?
+    var apps: [RepoApp]
+
+    enum CodingKeys: String, CodingKey {
+        case name, website, iconURL, headerURL, featuredApps, tintColor, apps
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = c.decodeIfPresent(String.self, forKey: .name)
+        website = c.decodeIfPresent(String.self, forKey: .website)
+        iconURL = c.decodeIfPresent(String.self, forKey: .iconURL)
+        headerURL = c.decodeIfPresent(String.self, forKey: .headerURL)
+        featuredApps = c.decodeIfPresent([String].self, forKey: .featuredApps)
+        tintColor = c.decodeIfPresent(String.self, forKey: .tintColor)
+        apps = c.decodeIfPresent([RepoApp].self, forKey: .apps) ?? []
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(name, forKey: .name)
+        try c.encodeIfPresent(website, forKey: .website)
+        try c.encodeIfPresent(iconURL, forKey: .iconURL)
+        try c.encodeIfPresent(headerURL, forKey: .headerURL)
+        try c.encodeIfPresent(featuredApps, forKey: .featuredApps)
+        try c.encodeIfPresent(tintColor, forKey: .tintColor)
+        try c.encode(apps, forKey: .apps)
+    }
+}
+
+struct SourceEntry: Identifiable, Hashable {
+    let id = UUID()
+    var url: String
+    var repo: Repo
+    var lastUpdated: Date = Date()
+}
+
+struct BrokenSource: Identifiable, Hashable {
+    let id = UUID()
+    var url: String
+    var reason: String = ""
+}
+
+// MARK: - Installed app
+
+struct InstalledApp: Identifiable {
+    let id: String          // bundle identifier
+    let name: String
+    let version: String
+    let isTrollStore: Bool
+    let icon: UIImage?
+
+    static func == (lhs: InstalledApp, rhs: InstalledApp) -> Bool {
+        lhs.id == rhs.id && lhs.name == rhs.name &&
+        lhs.version == rhs.version && lhs.isTrollStore == rhs.isTrollStore
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
+        hasher.combine(name)
+        hasher.combine(version)
+        hasher.combine(isTrollStore)
+    }
+}
+
+// MARK: - Download / install queue
+
+enum QueueAction: String, Codable, Equatable, Hashable {
+    case download
+    case install
+    case uninstall
+    case finished
+}
+
+struct QueueItem: Identifiable, Equatable, Hashable {
+    let id: UUID
+    var action: QueueAction
+    var name: String
+    var iconURL: String
+    var bundleIdentifier: String?
+    var downloadURL: String?
+    var fallbackDownloadURL: String?
+    var format: PackageFormat?
+    var progress: Double = 0
+    var errorMessage: String?
+    var isQueued: Bool = false
+
+    init(id: UUID = UUID(),
+         action: QueueAction,
+         name: String,
+         iconURL: String = "",
+         bundleIdentifier: String? = nil,
+         downloadURL: String? = nil,
+         fallbackDownloadURL: String? = nil,
+         format: PackageFormat? = nil) {
+        self.id = id
+        self.action = action
+        self.name = name
+        self.iconURL = iconURL
+        self.bundleIdentifier = bundleIdentifier
+        self.downloadURL = downloadURL
+        self.fallbackDownloadURL = fallbackDownloadURL
+        self.format = format
+    }
+}
+
+// MARK: - Update candidate
+
+struct UpdateCandidate: Identifiable, Hashable {
+    var id: String { bundleIdentifier }
+    let bundleIdentifier: String
+    let installedVersion: String
+    let availableVersion: String
+    let app: RepoApp
+    let version: AppVersion
+    let format: PackageFormat
+
+    var displayName: String { app.name }
+}

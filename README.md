@@ -1,0 +1,54 @@
+# TrollApps（独立重写版）
+
+面向 TrollStore 的 iOS 第三方应用商店，功能与 [TheResonanceTeam/TrollApps](https://github.com/TheResonanceTeam/TrollApps) 对齐，并针对 iOS 16 / iPadOS 17 的已知闪退、`.tipa` 优先下载与已安装应用批量更新做了增强。
+
+## 功能
+
+- 软件源管理：添加/删除/导出/刷新，兼容 `trollapps://add?url=` 与 `repo[Base64]` 分享码，支持异常源单独管理。
+- 应用浏览：精选、软件源详情、全文搜索、应用详情与多版本选择。
+- 下载与安装队列：进度显示、失败提示、TrollStore 安装/卸载。
+- **.tipa 优先**：软件源刷新时优先探测 `.tipa`，缺失时回退 `.ipa`；下载阶段再次兜底。
+- **已安装应用批量更新**：一键更新全部过期应用，或进入选择模式勾选指定应用；带更新角标与版本比较。
+- 免签名 GitHub Actions 自动编译 IPA。
+
+## 构建（无需 Mac、无需签名证书）
+
+把本仓库推送到 GitHub 后，`.github/workflows/build.yml` 会在 GitHub 托管的 macOS 运行器上执行 `xcodebuild`：
+
+```
+xcodebuild -project TrollApps/TrollApps.xcodeproj -scheme TrollApps \
+  -configuration Release -destination 'generic/platform=iOS' \
+  CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_STYLE=Manual \
+  CODE_SIGN_IDENTITY="" clean build
+```
+
+随后把 `TrollApps.app` 打包为 `Payload/` 并压缩成 `TrollApps-unsigned.ipa`，作为 Actions Artifact 提供下载；推送 `v*` 标签时会自动附带到 GitHub Release。
+
+> 说明：iOS 应用的编译必须使用 macOS + Xcode（苹果工具链限制），但**不需要你本机有 Mac**，使用 GitHub 免费的托管 macOS 运行器即可。产出物未做任何证书签名，也未使用 `ldid` 伪签名；TrollStore 在安装时会自行处理签名与权限。若个别环境需要 `ldid` 伪签名，仓库内附带了 `TrollApps/TrollApps/TrollApps.entitlements` 供参考。
+
+## 运行环境要求
+
+- iOS 16.0 及以上，已安装最新版 TrollStore，且开启 TrollStore URL Scheme。
+- 设备需为 TrollStore 1.0 / 2.0 兼容设备。
+
+## 目录结构
+
+```
+TrollApps/
+  TrollApps.xcodeproj/          # Xcode 工程（零 SwiftPM 依赖）
+  TrollApps/
+    Models/                     # 容错 JSON 模型、队列与更新模型
+    Services/                   # 源解析、.tipa 探测、下载、TrollStore 安装
+    Managers/AppState.swift     # @MainActor 全局状态
+    Views/                      # 原生 SwiftUI 页面与组件
+    Bridging/                   # spawnRoot 与 LaunchServices 安全桥接
+    TrollApps.entitlements      # TrollStore 权限参考
+.github/workflows/build.yml     # 免签名 IPA 自动构建
+scripts/generate_xcodeproj.py   # 重新生成 pbxproj 的脚本
+docs/CRASH_FIXES.md             # iOS 16 / iPadOS 17 崩溃修复对照表
+docs/SOURCE_FORMAT.md           # 软件源 JSON 与 .tipa 优先规则
+```
+
+## 许可
+
+GPL-3.0，与上游项目保持一致。图标资源取自上游仓库 `assets/ResonanceStoreIcon.png`。

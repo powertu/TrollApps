@@ -1,0 +1,380 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+/* Begin PBXBuildFile section */
+		27638E3013D75ADEBBE65280 /* AppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 765C451E4C406B64FDEC3E37 /* AppState.swift */; };
+		DA4F73F6A1DD01B4193035C9 /* SourceModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64D1E9B55FBD2EE4B71840B9 /* SourceModels.swift */; };
+		E036B4499EEC74C99EC1910C /* DownloadService.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA14FE8FCE049C7004D278BA /* DownloadService.swift */; };
+		CD6232214B38683D5E35232F /* InstalledAppsService.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF29B4094E539619228213EC /* InstalledAppsService.swift */; };
+		4D2D4F5F1D2F78E6D687847C /* SourceService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62693886BE39072F9EEB54B9 /* SourceService.swift */; };
+		342AC775E33DA52E58FED332 /* TrollStoreService.swift in Sources */ = {isa = PBXBuildFile; fileRef = E05D38E736EFD9F2B54F8E2E /* TrollStoreService.swift */; };
+		5B3358E93B7AFEB66F69755D /* VersionCompare.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A04A1887AD54DE2B1AFAB23 /* VersionCompare.swift */; };
+		448D1D3ECEFB834C4E3A7116 /* TrollAppsApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 36A5D432977C5CF913CCBFD6 /* TrollAppsApp.swift */; };
+		278BF3D7D1F080A7D3ED5C6A /* AddSourceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D54DCDF73CF595E3A0F1F5F /* AddSourceView.swift */; };
+		F2724D3151939D036EA0C056 /* AppDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4EA716E11F5DBBA3266E6FCB /* AppDetailView.swift */; };
+		1C48407D5803F8E07FA33E83 /* BrowseView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A691831E32CD5CA8FE9BDA3A /* BrowseView.swift */; };
+		E2D4523DB0524B5681ECE95E /* ActionButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = A534B8C5DE0E303242707C07 /* ActionButton.swift */; };
+		7D0B75EE51F320E829EE1C3D /* AppRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 383755FFE4038DD30DF741D4 /* AppRow.swift */; };
+		A1070CA79D51CFF59BCEF365 /* RemoteImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37324E68D52B4F2312670076 /* RemoteImage.swift */; };
+		291295616A9E2568460BE73D /* ViewHelpers.swift in Sources */ = {isa = PBXBuildFile; fileRef = BFED9142508046CB506630CF /* ViewHelpers.swift */; };
+		7630136D0B7811DCA9F0F7B2 /* FeaturedView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20C6D182F5AC3C66B020B123 /* FeaturedView.swift */; };
+		CDA0641572C6973DE4AC4F7A /* InstalledView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E9559FA549DC58F6FC8AB62 /* InstalledView.swift */; };
+		D2E97CF81A2A042B9BDF3280 /* QueueView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9FADDB7EF7307B6F7A2B6F3 /* QueueView.swift */; };
+		0379D205A15FC6BC0CCAF6DD /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA064D7886625FBBCCE37D30 /* RootView.swift */; };
+		ED150AD79A4267A9B55D5445 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6029C191A862FC7A5180C7AF /* SettingsView.swift */; };
+		8727967841842BE521962A46 /* SourceDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C16919883FCA44339F172EAF /* SourceDetailView.swift */; };
+		ABA74E0C6C315C7A7E0E00DA /* SourcesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C39B94F7D5E54E527E2F944 /* SourcesView.swift */; };
+		372D0121C6E6F485B51E132A /* WhatsNewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 12C36E7471C07A78FC9A3ADD /* WhatsNewView.swift */; };
+		69A24A02602308283FDAF792 /* TSUtil.m in Sources */ = {isa = PBXBuildFile; fileRef = 90B09346B8AD90115E5E4C5B /* TSUtil.m */; };
+		D0DF461FE20F63D6F0FE73F0 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 250F134C62D4DE9805C96B15 /* Assets.xcassets */; };
+/* End PBXBuildFile section */
+/* Begin PBXFileReference section */
+		765C451E4C406B64FDEC3E37 /* AppState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppState.swift"; sourceTree = "<group>"; };
+		64D1E9B55FBD2EE4B71840B9 /* SourceModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SourceModels.swift"; sourceTree = "<group>"; };
+		DA14FE8FCE049C7004D278BA /* DownloadService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "DownloadService.swift"; sourceTree = "<group>"; };
+		AF29B4094E539619228213EC /* InstalledAppsService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "InstalledAppsService.swift"; sourceTree = "<group>"; };
+		62693886BE39072F9EEB54B9 /* SourceService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SourceService.swift"; sourceTree = "<group>"; };
+		E05D38E736EFD9F2B54F8E2E /* TrollStoreService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TrollStoreService.swift"; sourceTree = "<group>"; };
+		8A04A1887AD54DE2B1AFAB23 /* VersionCompare.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "VersionCompare.swift"; sourceTree = "<group>"; };
+		36A5D432977C5CF913CCBFD6 /* TrollAppsApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TrollAppsApp.swift"; sourceTree = "<group>"; };
+		5D54DCDF73CF595E3A0F1F5F /* AddSourceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AddSourceView.swift"; sourceTree = "<group>"; };
+		4EA716E11F5DBBA3266E6FCB /* AppDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppDetailView.swift"; sourceTree = "<group>"; };
+		A691831E32CD5CA8FE9BDA3A /* BrowseView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "BrowseView.swift"; sourceTree = "<group>"; };
+		A534B8C5DE0E303242707C07 /* ActionButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ActionButton.swift"; sourceTree = "<group>"; };
+		383755FFE4038DD30DF741D4 /* AppRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppRow.swift"; sourceTree = "<group>"; };
+		37324E68D52B4F2312670076 /* RemoteImage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RemoteImage.swift"; sourceTree = "<group>"; };
+		BFED9142508046CB506630CF /* ViewHelpers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ViewHelpers.swift"; sourceTree = "<group>"; };
+		20C6D182F5AC3C66B020B123 /* FeaturedView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "FeaturedView.swift"; sourceTree = "<group>"; };
+		0E9559FA549DC58F6FC8AB62 /* InstalledView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "InstalledView.swift"; sourceTree = "<group>"; };
+		A9FADDB7EF7307B6F7A2B6F3 /* QueueView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "QueueView.swift"; sourceTree = "<group>"; };
+		AA064D7886625FBBCCE37D30 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RootView.swift"; sourceTree = "<group>"; };
+		6029C191A862FC7A5180C7AF /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SettingsView.swift"; sourceTree = "<group>"; };
+		C16919883FCA44339F172EAF /* SourceDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SourceDetailView.swift"; sourceTree = "<group>"; };
+		2C39B94F7D5E54E527E2F944 /* SourcesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SourcesView.swift"; sourceTree = "<group>"; };
+		12C36E7471C07A78FC9A3ADD /* WhatsNewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "WhatsNewView.swift"; sourceTree = "<group>"; };
+		90B09346B8AD90115E5E4C5B /* TSUtil.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = "TSUtil.m"; sourceTree = "<group>"; };
+		250F134C62D4DE9805C96B15 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = "Assets.xcassets"; sourceTree = "<group>"; };
+		17685F76386C76CB82EED733 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		8DE4F91C960E56EE8FD18DB6 /* TrollApps.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = TrollApps.entitlements; sourceTree = "<group>"; };
+		AE33ED6577A9E1792B922E90 /* TrollApps-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "TrollApps-Bridging-Header.h"; sourceTree = "<group>"; };
+		38A007151ABE87CC01A5B6E9 /* TrollApps.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = TrollApps.app; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+/* Begin PBXFrameworksBuildPhase section */
+		B365BE9502C3128F5D540532 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+/* Begin PBXGroup section */
+		E2258AA71B17E0A3529C6C95 = {
+			isa = PBXGroup;
+			children = (
+				E58BB2EA1C8C3C7AC7E2C019 /* TrollApps */,
+				38A007151ABE87CC01A5B6E9 /* TrollApps.app */,
+			);
+			sourceTree = "<group>";
+		};
+		E58BB2EA1C8C3C7AC7E2C019 /* TrollApps */ = {
+			isa = PBXGroup;
+			children = (
+				DC447C93AF08374BAC58F491 /* Managers */,
+				2FB2D4A45CE231868F80BB3A /* Models */,
+				CC0EC76756D44D3C009C81F5 /* Services */,
+				36A5D432977C5CF913CCBFD6 /* TrollAppsApp.swift */,
+				85E6E3F2662748C998ACE4F5 /* Views */,
+				426C3071C463873E43E0ED6E /* Bridging */,
+				250F134C62D4DE9805C96B15 /* Assets.xcassets */,
+				17685F76386C76CB82EED733 /* Info.plist */,
+				8DE4F91C960E56EE8FD18DB6 /* TrollApps.entitlements */,
+			);
+			path = "TrollApps";
+			sourceTree = "<group>";
+		};
+		DC447C93AF08374BAC58F491 /* Managers */ = {
+			isa = PBXGroup;
+			children = (
+				765C451E4C406B64FDEC3E37 /* AppState.swift */,
+			);
+			path = "Managers";
+			sourceTree = "<group>";
+		};
+		2FB2D4A45CE231868F80BB3A /* Models */ = {
+			isa = PBXGroup;
+			children = (
+				64D1E9B55FBD2EE4B71840B9 /* SourceModels.swift */,
+			);
+			path = "Models";
+			sourceTree = "<group>";
+		};
+		CC0EC76756D44D3C009C81F5 /* Services */ = {
+			isa = PBXGroup;
+			children = (
+				DA14FE8FCE049C7004D278BA /* DownloadService.swift */,
+				AF29B4094E539619228213EC /* InstalledAppsService.swift */,
+				62693886BE39072F9EEB54B9 /* SourceService.swift */,
+				E05D38E736EFD9F2B54F8E2E /* TrollStoreService.swift */,
+				8A04A1887AD54DE2B1AFAB23 /* VersionCompare.swift */,
+			);
+			path = "Services";
+			sourceTree = "<group>";
+		};
+		85E6E3F2662748C998ACE4F5 /* Views */ = {
+			isa = PBXGroup;
+			children = (
+				5D54DCDF73CF595E3A0F1F5F /* AddSourceView.swift */,
+				4EA716E11F5DBBA3266E6FCB /* AppDetailView.swift */,
+				A691831E32CD5CA8FE9BDA3A /* BrowseView.swift */,
+				5ED69ED434D41CDDEA20C80C /* Components */,
+				20C6D182F5AC3C66B020B123 /* FeaturedView.swift */,
+				0E9559FA549DC58F6FC8AB62 /* InstalledView.swift */,
+				A9FADDB7EF7307B6F7A2B6F3 /* QueueView.swift */,
+				AA064D7886625FBBCCE37D30 /* RootView.swift */,
+				6029C191A862FC7A5180C7AF /* SettingsView.swift */,
+				C16919883FCA44339F172EAF /* SourceDetailView.swift */,
+				2C39B94F7D5E54E527E2F944 /* SourcesView.swift */,
+				12C36E7471C07A78FC9A3ADD /* WhatsNewView.swift */,
+			);
+			path = "Views";
+			sourceTree = "<group>";
+		};
+		5ED69ED434D41CDDEA20C80C /* Views/Components */ = {
+			isa = PBXGroup;
+			children = (
+				A534B8C5DE0E303242707C07 /* ActionButton.swift */,
+				383755FFE4038DD30DF741D4 /* AppRow.swift */,
+				37324E68D52B4F2312670076 /* RemoteImage.swift */,
+				BFED9142508046CB506630CF /* ViewHelpers.swift */,
+			);
+			path = "Components";
+			sourceTree = "<group>";
+		};
+		426C3071C463873E43E0ED6E /* Bridging */ = {
+			isa = PBXGroup;
+			children = (
+				90B09346B8AD90115E5E4C5B /* TSUtil.m */,
+				AE33ED6577A9E1792B922E90 /* TrollApps-Bridging-Header.h */,
+			);
+			path = "Bridging";
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+/* Begin PBXNativeTarget section */
+		91F353B20281ADC1DD8ABE53 /* TrollApps */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 81FA90E68098A58D36116833 /* Build configuration list for PBXNativeTarget "TrollApps" */;
+			buildPhases = (
+				E9AC67C993D2511BDAD48561 /* Sources */,
+				B365BE9502C3128F5D540532 /* Frameworks */,
+				483A0E0C9C74F0CBD6A612E6 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = TrollApps;
+			productName = TrollApps;
+			productReference = 38A007151ABE87CC01A5B6E9 /* TrollApps.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+/* Begin PBXProject section */
+		98F54143AB4E86B28C3AFEE0 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1530;
+				LastUpgradeCheck = 1530;
+				TargetAttributes = {
+					91F353B20281ADC1DD8ABE53 = {
+						CreatedOnToolsVersion = 15.3;
+					};
+				};
+			};
+			buildConfigurationList = FB6044DE09BE292EA687ACFC /* Build configuration list for PBXProject "TrollApps" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = E2258AA71B17E0A3529C6C95;
+			productRefGroup = E2258AA71B17E0A3529C6C95;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				91F353B20281ADC1DD8ABE53 /* TrollApps */,
+			);
+		};
+/* End PBXProject section */
+/* Begin PBXSourcesBuildPhase section */
+		E9AC67C993D2511BDAD48561 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				27638E3013D75ADEBBE65280 /* AppState.swift in Sources */,
+				DA4F73F6A1DD01B4193035C9 /* SourceModels.swift in Sources */,
+				E036B4499EEC74C99EC1910C /* DownloadService.swift in Sources */,
+				CD6232214B38683D5E35232F /* InstalledAppsService.swift in Sources */,
+				4D2D4F5F1D2F78E6D687847C /* SourceService.swift in Sources */,
+				342AC775E33DA52E58FED332 /* TrollStoreService.swift in Sources */,
+				5B3358E93B7AFEB66F69755D /* VersionCompare.swift in Sources */,
+				448D1D3ECEFB834C4E3A7116 /* TrollAppsApp.swift in Sources */,
+				278BF3D7D1F080A7D3ED5C6A /* AddSourceView.swift in Sources */,
+				F2724D3151939D036EA0C056 /* AppDetailView.swift in Sources */,
+				1C48407D5803F8E07FA33E83 /* BrowseView.swift in Sources */,
+				E2D4523DB0524B5681ECE95E /* ActionButton.swift in Sources */,
+				7D0B75EE51F320E829EE1C3D /* AppRow.swift in Sources */,
+				A1070CA79D51CFF59BCEF365 /* RemoteImage.swift in Sources */,
+				291295616A9E2568460BE73D /* ViewHelpers.swift in Sources */,
+				7630136D0B7811DCA9F0F7B2 /* FeaturedView.swift in Sources */,
+				CDA0641572C6973DE4AC4F7A /* InstalledView.swift in Sources */,
+				D2E97CF81A2A042B9BDF3280 /* QueueView.swift in Sources */,
+				0379D205A15FC6BC0CCAF6DD /* RootView.swift in Sources */,
+				ED150AD79A4267A9B55D5445 /* SettingsView.swift in Sources */,
+				8727967841842BE521962A46 /* SourceDetailView.swift in Sources */,
+				ABA74E0C6C315C7A7E0E00DA /* SourcesView.swift in Sources */,
+				372D0121C6E6F485B51E132A /* WhatsNewView.swift in Sources */,
+				69A24A02602308283FDAF792 /* TSUtil.m in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+/* Begin PBXResourcesBuildPhase section */
+		483A0E0C9C74F0CBD6A612E6 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D0DF461FE20F63D6F0FE73F0 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+/* Begin XCBuildConfiguration section */
+		282F8BED7AC8E61EF9F4311F /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		2381CE2D4AF8729870E1984E /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CODE_SIGN_ENTITLEMENTS = "";
+				CODE_SIGN_IDENTITY = "";
+				CODE_SIGNING_ALLOWED = NO;
+				CODE_SIGNING_REQUIRED = NO;
+				CODE_SIGN_STYLE = Manual;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				INFOPLIST_FILE = TrollApps/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = org.resonance.store;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "";
+				SDKROOT = iphoneos;
+				SWIFT_OBJC_BRIDGING_HEADER = "TrollApps/Bridging/TrollApps-Bridging-Header.h";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+			};
+			name = Debug;
+		};
+		BAA844323E141A79DF10B0D7 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		AB7D16C820D649D1E1709822 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CODE_SIGN_ENTITLEMENTS = "";
+				CODE_SIGN_IDENTITY = "";
+				CODE_SIGNING_ALLOWED = NO;
+				CODE_SIGNING_REQUIRED = NO;
+				CODE_SIGN_STYLE = Manual;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				INFOPLIST_FILE = TrollApps/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = org.resonance.store;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "";
+				SDKROOT = iphoneos;
+				SWIFT_OBJC_BRIDGING_HEADER = "TrollApps/Bridging/TrollApps-Bridging-Header.h";
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				SWIFT_COMPILATION_MODE = wholemodule;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+/* Begin XCConfigurationList section */
+		FB6044DE09BE292EA687ACFC /* Build configuration list for PBXProject "TrollApps" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				282F8BED7AC8E61EF9F4311F /* Debug */,
+				BAA844323E141A79DF10B0D7 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		81FA90E68098A58D36116833 /* Build configuration list for PBXNativeTarget "TrollApps" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				2381CE2D4AF8729870E1984E /* Debug */,
+				AB7D16C820D649D1E1709822 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 98F54143AB4E86B28C3AFEE0 /* Project object */;
+}

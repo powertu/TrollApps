@@ -1,0 +1,17 @@
+# Xcode / build
+build/
+DerivedData/
+*.ipa
+*.tipa
+*.xcuserstate
+xcuserdata/
+.DS_Store
+
+# Upstream reference checkout (analysis only)
+original-TrollApps/
+TrollApps-main/
+trollapps-src.zip
+
+# Local WorkBuddy metadata
+.workbuddy/
+

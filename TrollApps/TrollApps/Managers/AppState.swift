@@ -1,0 +1,433 @@
+//
+//  AppState.swift
+//  TrollApps
+//
+//  Single @MainActor state container: all @Published mutations happen on the main
+//  thread, eliminating the concurrent-array-mutation crashes present in the original app.
+//
+
+import Foundation
+import SwiftUI
+
+struct AppAlert: Identifiable, Equatable {
+    let id = UUID()
+    let title: String
+    let message: String
+}
+
+@MainActor
+final class AppState: ObservableObject {
+
+    static let defaultSources: [String] = [
+        "https://raw.githubusercontent.com/TheResonanceTeam/.default-sources/main/haxi0_2.0.json",
+        "https://raw.githubusercontent.com/TheResonanceTeam/.default-sources/main/BonnieRepo_2.0.json",
+        "https://raw.githubusercontent.com/TheResonanceTeam/.default-sources/main/ResonanceTeamRepo.json"
+    ]
+
+    // MARK: - Persisted settings
+
+    @Published var sourceURLs: [String] {
+        didSet { UserDefaults.standard.set(sourceURLs, forKey: "repos") }
+    }
+    @Published var preferTIPA: Bool {
+        didSet {
+            UserDefaults.standard.set(preferTIPA, forKey: "prefer_tipa")
+            SourceService.clearResolutionCache()
+        }
+    }
+    @Published var skipInstallPrompt: Bool {
+        didSet { UserDefaults.standard.set(skipInstallPrompt, forKey: "skip_install_prompt") }
+    }
+    @Published var compactSources: Bool {
+        didSet { UserDefaults.standard.set(compactSources, forKey: "compact_repo_view") }
+    }
+    @Published var appLanguage: String {
+        didSet { UserDefaults.standard.set(appLanguage, forKey: "lang") }
+    }
+
+    // MARK: - Runtime state
+
+    @Published var sources: [SourceEntry] = []
+    @Published var brokenSources: [BrokenSource] = []
+    @Published var installedApps: [InstalledApp] = []
+    @Published var queue: [QueueItem] = []
+    @Published var isRefreshing = false
+    @Published var isProcessingQueue = false
+    @Published var showQueue = false
+    @Published var lastRefresh: Date?
+    @Published var alert: AppAlert?
+    @Published var showWhatsNew = false
+
+    var appVersion: String {
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "3.0"
+    }
+
+    init() {
+        let defaults = UserDefaults.standard
+        if let saved = defaults.array(forKey: "repos") as? [String] {
+            sourceURLs = saved
+        } else {
+            sourceURLs = Self.defaultSources
+        }
+        preferTIPA = defaults.object(forKey: "prefer_tipa") as? Bool ?? true
+        skipInstallPrompt = defaults.object(forKey: "skip_install_prompt") as? Bool ?? true
+        compactSources = defaults.object(forKey: "compact_repo_view") as? Bool ?? false
+        appLanguage = defaults.string(forKey: "lang") ?? ""
+        showWhatsNew = defaults.string(forKey: "appVersion") != appVersion
+        installedApps = InstalledAppsService.installedApps()
+    }
+
+    // MARK: - Computed helpers
+
+    var allApps: [RepoApp] {
+        sources.flatMap { $0.repo.apps }
+    }
+
+    var updateCandidates: [UpdateCandidate] {
+        let installed = installedApps.filter { $0.isTrollStore }
+        var result: [UpdateCandidate] = []
+        for app in installed {
+            guard let match = allApps.first(where: { $0.bundleIdentifier == app.id }),
+                  let version = match.latestVersion,
+                  !version.version.isEmpty,
+                  VersionCompare.isNewer(version.version, than: app.version),
+                  let resolved = resolvedURL(for: version),
+                  let format = resolvedFormat(for: version) else { continue }
+            result.append(UpdateCandidate(bundleIdentifier: app.id,
+                                          installedVersion: app.version,
+                                          availableVersion: version.displayVersion,
+                                          app: match,
+                                          version: version,
+                                          format: format))
+        }
+        return result.sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }
+    }
+
+    func isInstalled(_ bundleID: String?) -> Bool {
+        guard let bundleID = bundleID, !bundleID.isEmpty else { return false }
+        return installedApps.contains { $0.id == bundleID }
+    }
+
+    func isTrollStoreManaged(_ bundleID: String?) -> Bool {
+        guard let bundleID = bundleID, !bundleID.isEmpty else { return false }
+        return installedApps.contains { $0.id == bundleID && $0.isTrollStore }
+    }
+
+    func installedVersion(for bundleID: String?) -> String? {
+        guard let bundleID = bundleID else { return nil }
+        return installedApps.first { $0.id == bundleID }?.version
+    }
+
+    func updateStatus(for app: RepoApp, version: AppVersion) -> AppUpdateStatus {
+        guard let bundleID = app.bundleIdentifier, isInstalled(bundleID) else { return .notInstalled }
+        guard let installed = installedVersion(for: bundleID) else { return .notInstalled }
+        let candidate = version.version.isEmpty ? (app.version ?? "") : version.version
+        if !candidate.isEmpty && VersionCompare.isNewer(candidate, than: installed) {
+            return .updateAvailable
+        }
+        if !candidate.isEmpty && VersionCompare.isNewer(installed, than: candidate) {
+            return .olderVersion
+        }
+        return .upToDate
+    }
+
+    func resolvedURL(for version: AppVersion) -> String? {
+        if let preferred = version.preferredDownloadURL, !preferred.isEmpty { return preferred }
+        return version.downloadURL.isEmpty ? nil : version.downloadURL
+    }
+
+    func resolvedFormat(for version: AppVersion) -> PackageFormat? {
+        if let format = version.resolvedFormat { return format }
+        guard let url = resolvedURL(for: version) else { return nil }
+        return SourceService.pathExtension(of: url) == "tipa" ? .tipa : .ipa
+    }
+
+    func fallbackIPAURL(for version: AppVersion) -> String? {
+        let candidates = SourceService.candidateURLs(for: version).ipa
+        return candidates.first { $0 != resolvedURL(for: version) }
+    }
+
+    func hasQueuedItem(_ bundleID: String?) -> Bool {
+        guard let bundleID = bundleID, !bundleID.isEmpty else { return false }
+        return queue.contains { $0.bundleIdentifier == bundleID }
+    }
+
+    // MARK: - Source operations
+
+    func refresh() async {
+        guard !isRefreshing else { return }
+        isRefreshing = true
+        defer { isRefreshing = false }
+
+        var fetched: [SourceEntry] = []
+        var broken: [BrokenSource] = []
+
+        let urls = sourceURLs
+        let preferTIPA = self.preferTIPA
+        let group = await withTaskGroup(of: (String, Result<Repo, Error>).self) { group -> [(String, Result<Repo, Error>)] in
+            var iterator = urls.makeIterator()
+            for _ in 0..<min(6, urls.count) {
+                guard let url = iterator.next() else { break }
+                group.addTask {
+                    do {
+                        let repo = try await SourceService.fetchSource(url: url, preferTIPA: preferTIPA)
+                        return (url, .success(repo))
+                    } catch {
+                        return (url, .failure(error))
+                    }
+                }
+            }
+            var results: [(String, Result<Repo, Error>)] = []
+            for await result in group {
+                results.append(result)
+                if let next = iterator.next() {
+                    let url = next
+                    group.addTask {
+                        do {
+                            let repo = try await SourceService.fetchSource(url: url, preferTIPA: preferTIPA)
+                            return (url, .success(repo))
+                        } catch {
+                            return (url, .failure(error))
+                        }
+                    }
+                }
+            }
+            return results
+        }
+
+        for (url, result) in group {
+            switch result {
+            case .success(let repo):
+                fetched.append(SourceEntry(url: url, repo: repo))
+            case .failure(let error):
+                broken.append(BrokenSource(url: url, reason: error.localizedDescription))
+            }
+        }
+
+        // Preserve original source order.
+        let order = Dictionary(uniqueKeysWithValues: urls.enumerated().map { ($0.element, $0.offset) })
+        sources = fetched.sorted { (order[$0.url] ?? 0) < (order[$1.url] ?? 0) }
+        brokenSources = broken
+        installedApps = InstalledAppsService.installedApps()
+        lastRefresh = Date()
+    }
+
+    func addSource(_ raw: String) async -> Bool {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+
+        let urls: [String]
+        if let decoded = SourceService.decodeSources(trimmed) {
+            urls = decoded
+        } else {
+            urls = [SourceService.normalizeURL(trimmed)]
+        }
+
+        var added = 0
+        for url in urls where !sourceURLs.contains(url) {
+            do {
+                let repo = try await SourceService.fetchSource(url: url, preferTIPA: preferTIPA)
+                sourceURLs.append(url)
+                sources.append(SourceEntry(url: url, repo: repo))
+                added += 1
+            } catch {
+                sourceURLs.append(url)
+                brokenSources.append(BrokenSource(url: url, reason: error.localizedDescription))
+                added += 1
+            }
+        }
+
+        if added == 0 {
+            alert = AppAlert(title: "重复的软件源", message: "该软件源已在列表中。")
+        }
+        return added > 0
+    }
+
+    func removeSources(ids: Set<UUID>) {
+        let removedURLs = sources.filter { ids.contains($0.id) }.map { $0.url }
+        sourceURLs.removeAll { removedURLs.contains($0) }
+        sources.removeAll { ids.contains($0.id) }
+    }
+
+    func removeBrokenSources(ids: Set<UUID>) {
+        let removedURLs = brokenSources.filter { ids.contains($0.id) }.map { $0.url }
+        sourceURLs.removeAll { removedURLs.contains($0) }
+        brokenSources.removeAll { ids.contains($0.id) }
+    }
+
+    func resetSources() {
+        sourceURLs = Self.defaultSources
+        UserDefaults.standard.removeObject(forKey: "appVersion")
+        showWhatsNew = true
+        Task { await refresh() }
+    }
+
+    func dismissWhatsNew() {
+        showWhatsNew = false
+        UserDefaults.standard.set(appVersion, forKey: "appVersion")
+    }
+
+    // MARK: - Queue operations
+
+    func enqueue(app: RepoApp, version: AppVersion) {
+        guard !isProcessingQueue else { return }
+        guard let bundleID = app.bundleIdentifier, !bundleID.isEmpty else {
+            alert = AppAlert(title: "无法安装", message: "该应用缺少 Bundle Identifier。")
+            return
+        }
+        guard !hasQueuedItem(bundleID) else {
+            alert = AppAlert(title: "已在队列中", message: "「\(app.name)」已在下载队列内。")
+            return
+        }
+        guard let primary = resolvedURL(for: version) else {
+            alert = AppAlert(title: "无法安装", message: "该版本没有下载地址。")
+            return
+        }
+        let item = QueueItem(action: .download,
+                             name: app.name,
+                             iconURL: app.iconURL,
+                             bundleIdentifier: bundleID,
+                             downloadURL: primary,
+                             fallbackDownloadURL: fallbackIPAURL(for: version),
+                             format: resolvedFormat(for: version))
+        queue.append(item)
+        showQueue = true
+    }
+
+    func removeQueueItem(_ id: UUID) {
+        guard !isProcessingQueue else { return }
+        queue.removeAll { $0.id == id }
+    }
+
+    func clearQueue() {
+        guard !isProcessingQueue else { return }
+        queue.removeAll()
+        InstalledAppsService.clearTemporaryFiles()
+    }
+
+    /// Batch-updates all outdated TrollStore-managed apps, or a selected subset.
+    func enqueueBatchUpdates(bundleIDs: Set<String>? = nil) {
+        let candidates = updateCandidates.filter { bundleIDs?.contains($0.bundleIdentifier) ?? true }
+        guard !candidates.isEmpty else { return }
+        guard !isProcessingQueue else { return }
+
+        let selfBundle = Bundle.main.bundleIdentifier
+        var added = 0
+        var skippedSelf = false
+
+        for candidate in candidates {
+            if candidate.bundleIdentifier == selfBundle {
+                skippedSelf = true
+                continue
+            }
+            if hasQueuedItem(candidate.bundleIdentifier) { continue }
+            let item = QueueItem(action: .download,
+                                 name: candidate.displayName,
+                                 iconURL: candidate.app.iconURL,
+                                 bundleIdentifier: candidate.bundleIdentifier,
+                                 downloadURL: resolvedURL(for: candidate.version),
+                                 fallbackDownloadURL: fallbackIPAURL(for: candidate.version),
+                                 format: candidate.format)
+            queue.append(item)
+            added += 1
+        }
+
+        if added > 0 {
+            showQueue = true
+            Task { await processQueue() }
+        } else if skippedSelf {
+            alert = AppAlert(title: "仅 TrollApps 自身有更新", message: "请前往应用详情手动更新 TrollApps。")
+        }
+        if skippedSelf && added > 0 {
+            alert = AppAlert(title: "已加入批量更新", message: "已跳过 TrollApps 自身，请在应用详情中单独更新。")
+        }
+    }
+
+    func processQueue() async {
+        guard !isProcessingQueue, !queue.isEmpty else { return }
+        isProcessingQueue = true
+        showQueue = true
+        defer { isProcessingQueue = false }
+
+        var index = 0
+        while index < queue.count {
+            let item = queue[index]
+            switch item.action {
+            case .download, .install:
+                let result = await DownloadService.download(item: item) { [weak self] fraction in
+                    Task { @MainActor in
+                        guard let self = self,
+                              let pos = self.queue.firstIndex(where: { $0.id == item.id }) else { return }
+                        self.queue[pos].progress = fraction * 100
+                    }
+                }
+                switch result {
+                case .success(let fileURL):
+                    let installResult = await Task.detached(priority: .userInitiated) {
+                        TrollStoreService.installPackage(at: fileURL)
+                    }.value
+                    switch installResult {
+                    case .success:
+                        queue[index].action = .finished
+                        queue[index].progress = 100
+                        queue[index].format = SourceService.pathExtension(of: fileURL.lastPathComponent) == "tipa" ? .tipa : .ipa
+                        queue[index].downloadURL = fileURL.absoluteString
+                    case .failure(let message):
+                        queue[index].errorMessage = message
+                        try? FileManager.default.removeItem(at: fileURL)
+                    }
+                case .failure(let message):
+                    queue[index].errorMessage = message
+                }
+
+            case .uninstall:
+                if let bundleID = item.bundleIdentifier {
+                    let result = await Task.detached(priority: .userInitiated) {
+                        TrollStoreService.uninstallApp(bundleIdentifier: bundleID)
+                    }.value
+                    switch result {
+                    case .success:
+                        queue[index].action = .finished
+                    case .failure(let message):
+                        queue[index].errorMessage = message
+                    }
+                }
+
+            case .finished:
+                break
+            }
+            index += 1
+        }
+
+        installedApps = InstalledAppsService.installedApps()
+        let failed = queue.filter { $0.errorMessage != nil }.count
+        if failed > 0 {
+            alert = AppAlert(title: "队列执行完毕", message: "有 \(failed) 项失败，请在队列中查看详情。")
+        }
+    }
+
+    func uninstall(app: InstalledApp) async {
+        let result = await Task.detached(priority: .userInitiated) {
+            TrollStoreService.uninstallApp(bundleIdentifier: app.id)
+        }.value
+        switch result {
+        case .success:
+            installedApps = InstalledAppsService.installedApps()
+            alert = AppAlert(title: "已卸载", message: "已卸载「\(app.name)」。")
+        case .failure(let message):
+            alert = AppAlert(title: "卸载失败", message: message)
+        }
+    }
+
+    func openApp(_ bundleIdentifier: String) {
+        guard bundleIdentifier != Bundle.main.bundleIdentifier else { return }
+        InstalledAppsService.openApp(bundleIdentifier)
+    }
+}
+
+enum AppUpdateStatus: Equatable {
+    case notInstalled
+    case upToDate
+    case updateAvailable
+    case olderVersion
+}

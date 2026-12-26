@@ -1,0 +1,81 @@
+//
+//  InstalledAppsService.swift
+//  TrollApps
+//
+//  Safe enumeration of installed apps (no force casts, no linked private frameworks).
+//
+
+import Foundation
+import UIKit
+
+enum InstalledAppsService {
+
+    static func installedApps() -> [InstalledApp] {
+        let bundleURLs = TAAllInstalledBundleURLs()
+        let scale = UIScreen.main.scale
+        let iconFormat = UIDevice.current.userInterfaceIdiom == .pad ? 8 : 10
+        var apps: [InstalledApp] = []
+
+        for bundleURL in bundleURLs {
+            let infoPath = bundleURL.appendingPathComponent("Info.plist").path
+            guard let info = NSDictionary(contentsOfFile: infoPath) else { continue }
+            guard let bundleID = info["CFBundleIdentifier"] as? String, !bundleID.isEmpty else { continue }
+
+            let name = (info["CFBundleDisplayName"] as? String)
+                ?? (info["CFBundleName"] as? String)
+                ?? (info["CFBundleExecutable"] as? String)
+                ?? bundleID
+            let version = (info["CFBundleShortVersionString"] as? String)
+                ?? (info["CFBundleVersion"] as? String)
+                ?? "未知版本"
+
+            // TrollStore creates a `_TrollStore` sibling next to the installed .app bundle.
+            let marker = bundleURL.deletingLastPathComponent().appendingPathComponent("_TrollStore")
+            let isTrollStore = FileManager.default.fileExists(atPath: marker.path)
+
+            let icon = UIImage.ta_applicationIconImage(
+                forBundleIdentifier: bundleID,
+                format: iconFormat,
+                scale: scale
+            )
+
+            apps.append(InstalledApp(id: bundleID,
+                                     name: name,
+                                     version: version,
+                                     isTrollStore: isTrollStore,
+                                     icon: icon))
+        }
+        return apps.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    static func openApp(_ bundleIdentifier: String) {
+        guard let workspaceClass = NSClassFromString("LSApplicationWorkspace") as? NSObject.Type else { return }
+        let workspace = workspaceClass.perform(NSSelectorFromString("defaultWorkspace"))?.takeUnretainedValue()
+        _ = workspace?.perform(NSSelectorFromString("openApplicationWithBundleID:"), with: bundleIdentifier)
+    }
+
+    static func temporaryDirectory() -> URL {
+        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        return base.appendingPathComponent("TrollAppsDownloads", isDirectory: true)
+    }
+
+    static func clearTemporaryFiles() {
+        let folder = temporaryDirectory()
+        do {
+            if FileManager.default.fileExists(atPath: folder.path) {
+                try FileManager.default.removeItem(at: folder)
+            }
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        } catch {
+            NSLog("Failed to clear temporary files: %@", error.localizedDescription)
+        }
+    }
+
+    static func keyWindow() -> UIWindow? {
+        UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap { $0.windows }
+            .first { $0.isKeyWindow }
+    }
+}
