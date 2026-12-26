@@ -33,6 +33,9 @@ final class AppState: ObservableObject {
         didSet {
             UserDefaults.standard.set(preferTIPA, forKey: "prefer_tipa")
             SourceService.clearResolutionCache()
+            if !sources.isEmpty {
+                Task { await refresh() }
+            }
         }
     }
     @Published var skipInstallPrompt: Bool {
@@ -59,7 +62,7 @@ final class AppState: ObservableObject {
     @Published var showWhatsNew = false
 
     var appVersion: String {
-        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "3.0"
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "3.1"
     }
 
     init() {
@@ -145,6 +148,42 @@ final class AppState: ObservableObject {
     func fallbackIPAURL(for version: AppVersion) -> String? {
         let candidates = SourceService.candidateURLs(for: version).ipa
         return candidates.first { $0 != resolvedURL(for: version) }
+    }
+
+    /// All versions of the same bundle identifier across subscribed sources,
+    /// sorted newest first so historical versions can be selected in the detail view.
+    func versions(for bundleIdentifier: String?, preferredApp: RepoApp? = nil) -> [VersionOption] {
+        guard let bundleID = bundleIdentifier, !bundleID.isEmpty else { return [] }
+        var entries: [(app: RepoApp, sourceName: String, sourceURL: String)] = []
+        if let preferredApp = preferredApp {
+            entries.append((preferredApp, "当前应用", ""))
+        }
+        for entry in sources {
+            for app in entry.repo.apps
+                where app.bundleIdentifier?.caseInsensitiveCompare(bundleID) == .orderedSame {
+                entries.append((app, entry.repo.name ?? entry.url, entry.url))
+            }
+        }
+
+        var options: [VersionOption] = []
+        var seen = Set<String>()
+        for item in entries {
+            for version in item.app.availableVersions {
+                let key = "\(version.displayVersion)|\(resolvedURL(for: version) ?? version.downloadURL)"
+                guard seen.insert(key).inserted else { continue }
+                options.append(VersionOption(app: item.app,
+                                             version: version,
+                                             sourceName: item.sourceName,
+                                             sourceURL: item.sourceURL))
+            }
+        }
+        return options.sorted { lhs, rhs in
+            let order = VersionCompare.compare(lhs.version.version, rhs.version.version)
+            if order != 0 { return order > 0 }
+            if lhs.format == .tipa && rhs.format != .tipa { return true }
+            if rhs.format == .tipa && lhs.format != .tipa { return false }
+            return lhs.sourceName < rhs.sourceName
+        }
     }
 
     func hasQueuedItem(_ bundleID: String?) -> Bool {
@@ -269,7 +308,7 @@ final class AppState: ObservableObject {
 
     // MARK: - Queue operations
 
-    func enqueue(app: RepoApp, version: AppVersion) {
+    func enqueue(app: RepoApp, version: AppVersion) async {
         guard !isProcessingQueue else { return }
         guard let bundleID = app.bundleIdentifier, !bundleID.isEmpty else {
             alert = AppAlert(title: "无法安装", message: "该应用缺少 Bundle Identifier。")
@@ -279,17 +318,22 @@ final class AppState: ObservableObject {
             alert = AppAlert(title: "已在队列中", message: "「\(app.name)」已在下载队列内。")
             return
         }
-        guard let primary = resolvedURL(for: version) else {
+        // Resolve at enqueue time so every subscribed source honours the .tipa preference
+        // even when a source refresh was interrupted or its HEAD probes were throttled.
+        let resolved = await SourceService.resolvePreferredURL(for: version, preferTIPA: preferTIPA)
+        guard let primary = resolved?.0 ?? resolvedURL(for: version) else {
             alert = AppAlert(title: "无法安装", message: "该版本没有下载地址。")
             return
         }
+        let format = resolved?.1 ?? resolvedFormat(for: version)
+        let fallback = SourceService.candidateURLs(for: version).ipa.first { $0 != primary }
         let item = QueueItem(action: .download,
                              name: app.name,
                              iconURL: app.iconURL,
                              bundleIdentifier: bundleID,
                              downloadURL: primary,
-                             fallbackDownloadURL: fallbackIPAURL(for: version),
-                             format: resolvedFormat(for: version))
+                             fallbackDownloadURL: fallback,
+                             format: format)
         queue.append(item)
         showQueue = true
     }
@@ -306,7 +350,7 @@ final class AppState: ObservableObject {
     }
 
     /// Batch-updates all outdated TrollStore-managed apps, or a selected subset.
-    func enqueueBatchUpdates(bundleIDs: Set<String>? = nil) {
+    func enqueueBatchUpdates(bundleIDs: Set<String>? = nil) async {
         let candidates = updateCandidates.filter { bundleIDs?.contains($0.bundleIdentifier) ?? true }
         guard !candidates.isEmpty else { return }
         guard !isProcessingQueue else { return }
@@ -321,20 +365,25 @@ final class AppState: ObservableObject {
                 continue
             }
             if hasQueuedItem(candidate.bundleIdentifier) { continue }
+            let resolved = await SourceService.resolvePreferredURL(for: candidate.version, preferTIPA: preferTIPA)
+            let primary = resolved?.0 ?? resolvedURL(for: candidate.version)
+            guard let downloadURL = primary else { continue }
+            let format = resolved?.1 ?? candidate.format
+            let fallback = SourceService.candidateURLs(for: candidate.version).ipa.first { $0 != downloadURL }
             let item = QueueItem(action: .download,
                                  name: candidate.displayName,
                                  iconURL: candidate.app.iconURL,
                                  bundleIdentifier: candidate.bundleIdentifier,
-                                 downloadURL: resolvedURL(for: candidate.version),
-                                 fallbackDownloadURL: fallbackIPAURL(for: candidate.version),
-                                 format: candidate.format)
+                                 downloadURL: downloadURL,
+                                 fallbackDownloadURL: fallback,
+                                 format: format)
             queue.append(item)
             added += 1
         }
 
         if added > 0 {
             showQueue = true
-            Task { await processQueue() }
+            await processQueue()
         } else if skippedSelf {
             alert = AppAlert(title: "仅 TrollApps 自身有更新", message: "请前往应用详情手动更新 TrollApps。")
         }

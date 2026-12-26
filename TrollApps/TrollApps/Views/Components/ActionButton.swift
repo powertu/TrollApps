@@ -11,10 +11,14 @@ struct ActionButton: View {
     let app: RepoApp
     let version: AppVersion
     var compact: Bool = false
+    /// When selecting an explicit historical version in AppDetailView, allow installing/downgrading it.
+    var allowInstallAnyVersion: Bool = false
 
     var body: some View {
         Group {
-            if state.isInstalled(app.bundleIdentifier) {
+            if allowInstallAnyVersion {
+                installVersionButton
+            } else if state.isInstalled(app.bundleIdentifier) {
                 switch state.updateStatus(for: app, version: version) {
                 case .updateAvailable:
                     updateButton
@@ -31,21 +35,25 @@ struct ActionButton: View {
                     getButton
                 }
             } else if state.hasQueuedItem(app.bundleIdentifier) {
-                Button {
-                    if let id = state.queue.first(where: { $0.bundleIdentifier == app.bundleIdentifier })?.id {
-                        state.removeQueueItem(id)
-                    }
-                } label: {
-                    Text("队列中")
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .tint(.pink)
-                .disabled(state.isProcessingQueue)
+                queuedButton
             } else {
                 getButton
             }
         }
+    }
+
+    private var queuedButton: some View {
+        Button {
+            if let id = state.queue.first(where: { $0.bundleIdentifier == app.bundleIdentifier })?.id {
+                state.removeQueueItem(id)
+            }
+        } label: {
+            Text("队列中")
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .tint(.pink)
+        .disabled(state.isProcessingQueue)
     }
 
     private var openButton: some View {
@@ -67,7 +75,7 @@ struct ActionButton: View {
             } else if bundleID == Bundle.main.bundleIdentifier {
                 state.alert = AppAlert(title: "更新 TrollApps", message: "TrollApps 自身更新会关闭当前应用，请在应用详情页确认。")
             } else {
-                state.enqueue(app: app, version: version)
+                Task { await state.enqueue(app: app, version: version) }
             }
         }
         .buttonStyle(.borderedProminent)
@@ -77,10 +85,35 @@ struct ActionButton: View {
 
     private var getButton: some View {
         Button("获取") {
-            state.enqueue(app: app, version: version)
+            Task { await state.enqueue(app: app, version: version) }
         }
         .buttonStyle(.borderedProminent)
         .controlSize(.small)
         .tint(.blue)
+    }
+
+    private var installVersionButton: some View {
+        Group {
+            if state.hasQueuedItem(app.bundleIdentifier) {
+                queuedButton
+            } else {
+                let title = installVersionTitle
+                Button(title) {
+                    Task { await state.enqueue(app: app, version: version) }
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .tint(title == "降级安装" ? .orange : .blue)
+            }
+        }
+    }
+
+    private var installVersionTitle: String {
+        guard let installed = state.installedVersion(for: app.bundleIdentifier) else { return "获取" }
+        let candidate = version.version.isEmpty ? (app.version ?? "") : version.version
+        let order = VersionCompare.compare(candidate, installed)
+        if order > 0 { return "更新" }
+        if order < 0 { return "降级安装" }
+        return "重新安装"
     }
 }

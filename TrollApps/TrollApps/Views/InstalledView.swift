@@ -67,7 +67,7 @@ struct InstalledView: View {
                     HStack(spacing: 12) {
                         if !selection.isEmpty {
                             Button("更新所选 (\(selection.count))") {
-                                state.enqueueBatchUpdates(bundleIDs: selection)
+                                Task { await state.enqueueBatchUpdates(bundleIDs: selection) }
                                 selection.removeAll()
                                 editMode = .inactive
                             }
@@ -85,7 +85,7 @@ struct InstalledView: View {
                             .disabled(isChecking || state.isRefreshing)
 
                             Button("全部更新 (\(state.updateCandidates.count))") {
-                                state.enqueueBatchUpdates()
+                                Task { await state.enqueueBatchUpdates() }
                             }
                             .disabled(state.updateCandidates.isEmpty || state.isProcessingQueue)
                         }
@@ -125,6 +125,9 @@ struct InstalledView: View {
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
                             .background(Color.pink, in: Capsule())
+                        let rawOS = candidate.version.minOSVersion ?? candidate.app.minOSVersion
+                        OSBadge(label: OSRequirement.label(for: rawOS),
+                                satisfied: OSRequirement.isSatisfied(rawOS))
                     }
                 }
                 Text(app.id)

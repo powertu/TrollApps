@@ -82,7 +82,7 @@ struct AppVersion: Codable, Identifiable, Hashable {
 
     enum CodingKeys: String, CodingKey {
         case absoluteVersion, version, date, localizedDescription, downloadURL, size
-        case minOSVersion, maxOSVersion
+        case minOSVersion, minimumOSVersion, maxOSVersion
         case tipaURL, tipaDownloadURL, downloadURLTipa
         case extraDownloadURLs = "downloadURLs"
         case alternativeDownloadURLs
@@ -98,6 +98,7 @@ struct AppVersion: Codable, Identifiable, Hashable {
         downloadURL = try c.decodeIfPresent(String.self, forKey: .downloadURL) ?? ""
         size = try c.decodeIfPresent(StringOrDouble.self, forKey: .size)
         minOSVersion = try c.decodeIfPresent(String.self, forKey: .minOSVersion)
+            ?? c.decodeIfPresent(String.self, forKey: .minimumOSVersion)
         maxOSVersion = try c.decodeIfPresent(String.self, forKey: .maxOSVersion)
         tipaURL = try c.decodeIfPresent(String.self, forKey: .tipaURL)
         tipaDownloadURL = try c.decodeIfPresent(String.self, forKey: .tipaDownloadURL)
@@ -138,6 +139,7 @@ struct AppVersion: Codable, Identifiable, Hashable {
          localizedDescription: String? = nil,
          downloadURL: String = "",
          size: StringOrDouble? = nil,
+         minOSVersion: String? = nil,
          tipaURL: String? = nil,
          extraDownloadURLs: [String] = []) {
         self.version = version
@@ -145,6 +147,7 @@ struct AppVersion: Codable, Identifiable, Hashable {
         self.localizedDescription = localizedDescription
         self.downloadURL = downloadURL
         self.size = size
+        self.minOSVersion = minOSVersion
         self.tipaURL = tipaURL
         self.extraDownloadURLs = extraDownloadURLs
     }
@@ -152,6 +155,8 @@ struct AppVersion: Codable, Identifiable, Hashable {
     var displayVersion: String {
         (absoluteVersion?.isEmpty == false ? absoluteVersion : version) ?? "未知版本"
     }
+
+    var osRequirementLabel: String? { OSRequirement.label(for: minOSVersion) }
 }
 
 // MARK: - Application
@@ -165,6 +170,7 @@ struct RepoApp: Codable, Identifiable, Hashable {
     var version: String?
     var versionDate: String?
     var size: StringOrDouble?
+    var minOSVersion: String?
     var downloadURL: String?
     var tipaURL: String?
     var developerName: String?
@@ -176,6 +182,7 @@ struct RepoApp: Codable, Identifiable, Hashable {
 
     enum CodingKeys: String, CodingKey {
         case name, subtitle, bundleIdentifier, version, versionDate, size
+        case minOSVersion, minimumOSVersion
         case downloadURL, tipaURL, developerName, localizedDescription, tintColor
         case iconURL, screenshotURLs, screenshots, versions
     }
@@ -188,6 +195,8 @@ struct RepoApp: Codable, Identifiable, Hashable {
         version = try c.decodeIfPresent(String.self, forKey: .version)
         versionDate = try c.decodeIfPresent(String.self, forKey: .versionDate)
         size = try c.decodeIfPresent(StringOrDouble.self, forKey: .size)
+        minOSVersion = try c.decodeIfPresent(String.self, forKey: .minOSVersion)
+            ?? c.decodeIfPresent(String.self, forKey: .minimumOSVersion)
         downloadURL = try c.decodeIfPresent(String.self, forKey: .downloadURL)
         tipaURL = try c.decodeIfPresent(String.self, forKey: .tipaURL)
         developerName = try c.decodeIfPresent(String.self, forKey: .developerName)
@@ -208,6 +217,7 @@ struct RepoApp: Codable, Identifiable, Hashable {
         try c.encodeIfPresent(version, forKey: .version)
         try c.encodeIfPresent(versionDate, forKey: .versionDate)
         try c.encodeIfPresent(size, forKey: .size)
+        try c.encodeIfPresent(minOSVersion, forKey: .minOSVersion)
         try c.encodeIfPresent(downloadURL, forKey: .downloadURL)
         try c.encodeIfPresent(tipaURL, forKey: .tipaURL)
         try c.encodeIfPresent(developerName, forKey: .developerName)
@@ -222,12 +232,14 @@ struct RepoApp: Codable, Identifiable, Hashable {
     /// when they describe a download not already present in `versions`.
     var availableVersions: [AppVersion] {
         var result = versions
-        if let url = downloadURL, !url.isEmpty, result.first?.downloadURL != url {
+        let url = downloadURL ?? ""
+        if (!url.isEmpty || tipaURL != nil), result.first?.downloadURL != url {
             let synthesized = AppVersion(version: version ?? "",
                                          date: versionDate,
                                          localizedDescription: localizedDescription,
                                          downloadURL: url,
                                          size: size,
+                                         minOSVersion: minOSVersion,
                                          tipaURL: tipaURL)
             result.insert(synthesized, at: 0)
         }
@@ -235,6 +247,51 @@ struct RepoApp: Codable, Identifiable, Hashable {
     }
 
     var latestVersion: AppVersion? { availableVersions.first }
+
+    var osRequirementLabel: String? { OSRequirement.label(for: minOSVersion) }
+}
+
+// MARK: - OS requirement helper
+
+enum OSRequirement {
+    /// Formats a source's `minOSVersion` as a compact badge, e.g. "iOS 16.0+".
+    static func label(for raw: String?) -> String? {
+        guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
+        let lower = raw.lowercased()
+        if lower.contains("ios") || lower.contains("ipados") {
+            return raw.hasSuffix("+") ? raw : raw + "+"
+        }
+        return "iOS \(raw)+"
+    }
+
+    /// Returns false only when the minimum version is clearly higher than the running OS.
+    static func isSatisfied(_ raw: String?) -> Bool {
+        guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return true }
+        let digits = raw.components(separatedBy: CharacterSet.decimalDigits.inverted)
+            .filter { !$0.isEmpty }
+        guard let first = digits.first else { return true }
+        let normalized = digits.prefix(3).joined(separator: ".")
+        let device = UIDevice.current.systemVersion
+        return VersionCompare.compare(device, normalized) >= 0
+    }
+}
+
+// MARK: - Version option (cross-source history)
+
+struct VersionOption: Identifiable, Hashable {
+    var id: String { "\(app.id)|\(version.id)" }
+    let app: RepoApp
+    let version: AppVersion
+    let sourceName: String
+    let sourceURL: String
+
+    var displayVersion: String { version.displayVersion }
+    var format: PackageFormat? {
+        version.resolvedFormat ?? (SourceService.pathExtension(of: version.preferredDownloadURL ?? version.downloadURL) == "tipa" ? .tipa : .ipa)
+    }
+    var osRequirementLabel: String? {
+        version.osRequirementLabel ?? app.osRequirementLabel
+    }
 }
 
 // MARK: - Repository

@@ -46,3 +46,21 @@ extension View {
 }
 
 struct SettingsRoute: Hashable {}
+
+/// Minimum OS version badge; turns orange when the running iOS is too old.
+struct OSBadge: View {
+    let label: String?
+    var satisfied: Bool = true
+
+    var body: some View {
+        if let label = label, !label.isEmpty {
+            let tint: Color = satisfied ? .teal : .orange
+            Text(label)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(tint)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 1)
+                .background(tint.opacity(0.12), in: Capsule())
+        }
+    }
+}

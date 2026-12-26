@@ -53,12 +53,12 @@ struct QueueView: View {
                     if state.isProcessingQueue {
                         HStack {
                             ProgressView()
-                            Text("正在下载并安装，大体积应用可能需要约一分钟…")
+                            Text("正在静默下载并安装，不会跳转 TrollStore…")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
                     } else if !state.queue.isEmpty {
-                        Button("开始下载并安装 (\(state.queue.count))") {
+                        Button("开始静默安装 (\(state.queue.count))") {
                             Task { await state.processQueue() }
                         }
                         .buttonStyle(.borderedProminent)

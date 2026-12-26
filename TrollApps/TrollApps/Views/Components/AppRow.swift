@@ -38,6 +38,11 @@ struct AppRow: View {
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
                             }
+                            if let version = version {
+                                let rawOS = version.minOSVersion ?? app.minOSVersion
+                                OSBadge(label: OSRequirement.label(for: rawOS),
+                                        satisfied: OSRequirement.isSatisfied(rawOS))
+                            }
                             if let version = version, let format = state.resolvedFormat(for: version) {
                                 Text(format.displayName)
                                     .font(.caption2.weight(.bold))

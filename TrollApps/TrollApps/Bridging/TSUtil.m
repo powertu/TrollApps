@@ -123,15 +123,61 @@ NSArray<NSURL *> *TAAllInstalledBundleURLs(void) {
 }
 
 NSString *TATrollStoreHelperPath(void) {
-    for (NSURL *bundleURL in TAAllInstalledBundleURLs()) {
-        NSString *name = bundleURL.lastPathComponent.lowercaseString;
-        NSString *path = bundleURL.path.lowercaseString;
-        if ([name isEqualToString:@"trollstore.app"] || [path containsString:@"com.opa334.trollstore"]) {
-            NSString *helper = [bundleURL.path stringByAppendingPathComponent:@"trollstorehelper"];
-            if ([[NSFileManager defaultManager] isExecutableFileAtPath:helper]) {
-                return helper;
+    BOOL (^isExecutable)(NSString *) = ^BOOL(NSString *path) {
+        return path.length > 0 && [[NSFileManager defaultManager] isExecutableFileAtPath:path];
+    };
+    NSString * (^helperInBundle)(NSString *) = ^NSString *(NSString *bundlePath) {
+        if (bundlePath.length == 0) { return nil; }
+        NSString *helper = [bundlePath stringByAppendingPathComponent:@"trollstorehelper"];
+        return isExecutable(helper) ? helper : nil;
+    };
+
+    // 1. SpringBoardFoundation lookup (same mechanism as upstream TrollApps).
+    Class appClass = NSClassFromString(@"SBFApplication");
+    if (appClass) {
+        SEL sel = NSSelectorFromString(@"applicationBundleIdentifier:");
+        NSMethodSignature *sig = [appClass methodSignatureForSelector:sel];
+        if (sig) {
+            NSInvocation *inv = [NSInvocation invocationWithMethodSignature:sig];
+            inv.selector = sel;
+            inv.target = appClass;
+            NSString *bundleID = @"com.opa334.TrollStore";
+            [inv setArgument:&bundleID atIndex:2];
+            @try {
+                [inv invoke];
+                id __unsafe_unretained app = nil;
+                [inv getReturnValue:&app];
+                if (app) {
+                    id url = [app valueForKey:@"bundleURL"];
+                    if ([url isKindOfClass:[NSURL class]]) {
+                        NSString *found = helperInBundle([(NSURL *)url path]);
+                        if (found) { return found; }
+                    }
+                }
+            } @catch (NSException *exception) {
+                // Fall through to the next lookup strategy.
             }
         }
+    }
+
+    // 2. Standard TrollStore installation location.
+    NSString *standard = helperInBundle(@"/Applications/TrollStore.app");
+    if (standard) { return standard; }
+
+    // 3. LaunchServices enumeration with strict bundle identifier match.
+    for (NSURL *bundleURL in TAAllInstalledBundleURLs()) {
+        NSString *path = bundleURL.path;
+        NSString *name = path.lastPathComponent;
+        if ([name caseInsensitiveCompare:@"TrollStore.app"] == NSOrderedSame ||
+            [path.lowercaseString containsString:@"com.opa334.trollstore"]) {
+            NSString *found = helperInBundle(path);
+            if (found) { return found; }
+        }
+    }
+
+    // 4. Persistent helper installed by TrollStore 2.x (when present).
+    for (NSString *candidate in @[@"/usr/bin/trollstore", @"/usr/bin/trollstorehelper", @"/usr/local/bin/trollstore"]) {
+        if (isExecutable(candidate)) { return candidate; }
     }
     return nil;
 }

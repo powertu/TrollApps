@@ -11,6 +11,12 @@ struct WhatsNewView: View {
     var body: some View {
         NavigationStack {
             List {
+                Section("3.1 新功能与修复") {
+                    Label("队列批量静默安装：直接调用 TrollStore root helper，不再跳转 TrollStore", systemImage: "bolt.fill")
+                    Label("修复多订阅源下 .tipa 优先失效：刷新与入队双重探测，支持全部版本", systemImage: "doc.zipper")
+                    Label("新增最低支持系统版本标签（iOS 16.0+），不兼容时橙色提示", systemImage: "iphone.badge.play")
+                    Label("应用详情页可选同 Bundle ID 的全部历史版本，支持降级安装", systemImage: "clock.arrow.circlepath")
+                }
                 Section("3.0 新功能") {
                     Label("已安装应用批量更新：一键更新全部或勾选指定应用", systemImage: "arrow.triangle.2.circlepath")
                     Label("软件源更新优先选择 .tipa 安装包，缺失时自动回退 .ipa", systemImage: "doc.zipper")

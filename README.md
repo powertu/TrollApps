@@ -5,10 +5,12 @@
 ## 功能
 
 - 软件源管理：添加/删除/导出/刷新，兼容 `trollapps://add?url=` 与 `repo[Base64]` 分享码，支持异常源单独管理。
-- 应用浏览：精选、软件源详情、全文搜索、应用详情与多版本选择。
-- 下载与安装队列：进度显示、失败提示、TrollStore 安装/卸载。
-- **.tipa 优先**：软件源刷新时优先探测 `.tipa`，缺失时回退 `.ipa`；下载阶段再次兜底。
+- 应用浏览：精选、软件源详情、全文搜索、应用详情与历史版本选择。
+- **队列静默安装**：通过 TrollStore root helper（`spawnRoot` + `trollstorehelper install`）逐项静默下载安装，不跳转 TrollStore；支持卸载与进度/失败提示。
+- **.tipa 优先**：软件源刷新时全量探测 `.tipa`（不限制版本数量），入队前再解析一次，多订阅源一致生效；缺失时回退 `.ipa`，下载阶段再次兜底。
 - **已安装应用批量更新**：一键更新全部过期应用，或进入选择模式勾选指定应用；带更新角标与版本比较。
+- **最低系统版本标签**：列表、详情与更新候选显示 `iOS xx+` 徽章，当前系统不满足时橙色提示。
+- **历史版本可选**：应用详情聚合同一 Bundle ID 的全部历史版本（含来源软件源），支持选择并降级安装。
 - 免签名 GitHub Actions 自动编译 IPA。
 
 ## 构建（无需 Mac、无需签名证书）
@@ -28,7 +30,7 @@ xcodebuild -project TrollApps/TrollApps.xcodeproj -scheme TrollApps \
 
 ## 运行环境要求
 
-- iOS 16.0 及以上，已安装最新版 TrollStore，且开启 TrollStore URL Scheme。
+- iOS 16.0 及以上，已安装最新版 TrollStore（需具备 root helper / 持久化权限）。安装过程完全静默，不需要开启 TrollStore URL Scheme；`trollapps://add?url=` 仍可用于添加软件源。
 - 设备需为 TrollStore 1.0 / 2.0 兼容设备。
 
 ## 目录结构

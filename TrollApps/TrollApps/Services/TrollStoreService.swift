@@ -2,7 +2,8 @@
 //  TrollStoreService.swift
 //  TrollApps
 //
-//  Installs / uninstalls packages through TrollStore's root helper.
+//  Silent installs / uninstalls through TrollStore's root helper.
+//  Never redirects to the TrollStore UI so queued batches run unattended.
 //
 
 import Foundation
@@ -15,36 +16,49 @@ enum TrollStoreService {
             return .failure(AppError("安装包文件不存在"))
         }
 
-        if let helper = TATrollStoreHelperPath() {
-            let code = TASpawnRoot(helper, ["install", fileURL.path])
-            guard code == 0 else {
-                return .failure(AppError("TrollStore 安装失败（返回码 \(code)）"))
-            }
-            NotificationCenter.default.post(name: Notification.Name("ApplicationsChanged"), object: nil)
+        guard let helper = TATrollStoreHelperPath() else {
+            return .failure(AppError("未找到 TrollStore root helper，请确认 TrollStore 已安装且具有持久化权限"))
+        }
+
+        let code = TASpawnRoot(helper, ["install", fileURL.path])
+        if code == 0 {
+            didInstall()
             try? FileManager.default.removeItem(at: fileURL)
             return .success(())
         }
 
-        // Fallback: hand the local file URL to TrollStore's URL scheme.
-        let encoded = fileURL.absoluteString.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-        if let url = URL(string: "apple-magnifier://install?url=" + encoded),
-           UIApplication.shared.canOpenURL(url) {
-            UIApplication.shared.open(url, options: [:], completionHandler: nil)
-            return .success(())
+        // Some TrollStore builds expect an .ipa extension when installing.
+        // Retry a .tipa package under an .ipa filename before reporting failure.
+        if fileURL.pathExtension.lowercased() == "tipa" {
+            let ipaURL = fileURL.deletingPathExtension().appendingPathExtension("ipa")
+            try? FileManager.default.removeItem(at: ipaURL)
+            if (try? FileManager.default.copyItem(at: fileURL, to: ipaURL)) != nil {
+                let retryCode = TASpawnRoot(helper, ["install", ipaURL.path])
+                try? FileManager.default.removeItem(at: ipaURL)
+                if retryCode == 0 {
+                    didInstall()
+                    try? FileManager.default.removeItem(at: fileURL)
+                    return .success(())
+                }
+            }
         }
 
-        return .failure(AppError("未找到 TrollStore，请先安装并启用 TrollStore URL Scheme"))
+        return .failure(AppError("TrollStore 静默安装失败（返回码 \(code)）"))
     }
 
     static func uninstallApp(bundleIdentifier: String) -> Result<Void, AppError> {
         guard let helper = TATrollStoreHelperPath() else {
-            return .failure(AppError("未找到 TrollStore，无法卸载应用"))
+            return .failure(AppError("未找到 TrollStore root helper，无法卸载应用"))
         }
         let code = TASpawnRoot(helper, ["uninstall", bundleIdentifier])
         guard code == 0 else {
             return .failure(AppError("卸载失败（返回码 \(code)）"))
         }
-        NotificationCenter.default.post(name: Notification.Name("ApplicationsChanged"), object: nil)
+        didInstall()
         return .success(())
+    }
+
+    private static func didInstall() {
+        NotificationCenter.default.post(name: Notification.Name("ApplicationsChanged"), object: nil)
     }
 }

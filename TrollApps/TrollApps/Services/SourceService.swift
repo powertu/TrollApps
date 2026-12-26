@@ -10,7 +10,7 @@ import Foundation
 
 enum SourceService {
 
-    // MARK: - Cache for HEAD probes
+    // MARK: - Caches
 
     private struct Resolution {
         let url: String
@@ -20,11 +20,37 @@ enum SourceService {
 
     private static let cacheLock = NSLock()
     private static var resolutionCache: [String: Resolution] = [:]
+    private static var probeCache: [String: (value: Bool, date: Date)] = [:]
     private static let cacheTTL: TimeInterval = 5 * 60
 
     static func clearResolutionCache() {
         cacheLock.lock(); defer { cacheLock.unlock() }
         resolutionCache.removeAll()
+        probeCache.removeAll()
+    }
+
+    private static func cachedResolution(for key: String) -> Resolution? {
+        cacheLock.lock(); defer { cacheLock.unlock() }
+        guard let entry = resolutionCache[key],
+              Date().timeIntervalSince(entry.date) < cacheTTL else { return nil }
+        return entry
+    }
+
+    private static func storeResolution(for key: String, url: String, format: PackageFormat) {
+        cacheLock.lock(); defer { cacheLock.unlock() }
+        resolutionCache[key] = Resolution(url: url, format: format, date: Date())
+    }
+
+    private static func cachedProbe(for url: String) -> Bool? {
+        cacheLock.lock(); defer { cacheLock.unlock() }
+        guard let entry = probeCache[url],
+              Date().timeIntervalSince(entry.date) < cacheTTL else { return nil }
+        return entry.value
+    }
+
+    private static func storeProbe(for url: String, exists: Bool) {
+        cacheLock.lock(); defer { cacheLock.unlock() }
+        probeCache[url] = (exists, Date())
     }
 
     // MARK: - URL helpers
@@ -96,13 +122,20 @@ enum SourceService {
                   !value.isEmpty else { return }
             ipa.append(value)
         }
+        func addByExtension(_ value: String) {
+            switch pathExtension(of: value) {
+            case "tipa": addTipa(value)
+            case "ipa": addIPA(value)
+            default: break
+            }
+        }
 
         let primary = version.downloadURL.trimmingCharacters(in: .whitespacesAndNewlines)
         if !primary.isEmpty {
             switch pathExtension(of: primary) {
             case "tipa":
-                addIPA(replacingExtension(primary, with: "ipa"))
                 addTipa(primary)
+                addIPA(replacingExtension(primary, with: "ipa"))
             case "ipa":
                 addTipa(replacingExtension(primary, with: "tipa"))
                 addIPA(primary)
@@ -112,16 +145,12 @@ enum SourceService {
             }
         }
 
-        // Explicit tipa fields from community sources take top priority.
+        // Explicit .tipa fields from community sources take top priority.
         addTipa(version.tipaURL)
         addTipa(version.tipaDownloadURL)
         addTipa(version.downloadURLTipa)
         for url in version.extraDownloadURLs {
-            switch pathExtension(of: url) {
-            case "tipa": addTipa(url)
-            case "ipa": addIPA(url)
-            default: break
-            }
+            addByExtension(url)
         }
 
         return (tipa.deduped, ipa.deduped)
@@ -129,14 +158,13 @@ enum SourceService {
 
     // MARK: - Existence probe
 
-    /// Returns true only if the URL is confirmed to exist on the server.
-    /// Servers rejecting HEAD (405/501) are probed with a 1-byte Range GET.
+    /// Returns true only when the URL is confirmed to exist on the server.
+    /// Servers rejecting HEAD (405/501/403) are probed with a 1-byte Range GET.
     static func urlExists(_ urlString: String) async -> Bool {
-        guard let url = URL(string: normalizeURL(urlString)),
+        let normalized = normalizeURL(urlString)
+        guard let url = URL(string: normalized),
               (url.scheme == "https" || url.scheme == "http") else { return false }
-        if let cached = cachedResolution(for: urlString) {
-            return cached.format == .tipa
-        }
+        if let cached = cachedProbe(for: normalized) { return cached }
 
         var request = URLRequest(url: url)
         request.httpMethod = "HEAD"
@@ -147,18 +175,24 @@ enum SourceService {
             let (_, response) = try await URLSession.shared.data(for: request)
             guard let http = response as? HTTPURLResponse else { return false }
             if (200...299).contains(http.statusCode) {
-                storeResolution(for: urlString, result: (urlString, .tipa))
+                storeProbe(for: normalized, exists: true)
                 return true
             }
-            if http.statusCode == 405 || http.statusCode == 501 {
-                return await rangeProbe(url)
+            if http.statusCode == 405 || http.statusCode == 501 || http.statusCode == 403 {
+                let result = await rangeProbe(url)
+                storeProbe(for: normalized, exists: result)
+                return result
             }
+            storeProbe(for: normalized, exists: false)
             return false
         } catch {
-            return await rangeProbe(url)
+            let result = await rangeProbe(url)
+            storeProbe(for: normalized, exists: result)
+            return result
         }
     }
 
+    /// Reads at most one byte so servers that ignore `Range` never download the whole package.
     private static func rangeProbe(_ url: URL) async -> Bool {
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
@@ -166,33 +200,28 @@ enum SourceService {
         request.setValue("bytes=0-0", forHTTPHeaderField: "Range")
         request.cachePolicy = .reloadIgnoringLocalCacheData
         do {
-            let (_, response) = try await URLSession.shared.data(for: request)
+            let (bytes, response) = try await URLSession.shared.bytes(for: request)
             guard let http = response as? HTTPURLResponse else { return false }
-            return (200...299).contains(http.statusCode)
+            guard (200...299).contains(http.statusCode) || http.statusCode == 416 else { return false }
+            // Touch one byte (or finish immediately on 416) then cancel the task.
+            if http.statusCode != 416 {
+                for try await _ in bytes { break }
+            }
+            return true
         } catch {
             return false
         }
     }
 
-    private static func cachedResolution(for url: String) -> Resolution? {
-        cacheLock.lock(); defer { cacheLock.unlock() }
-        guard let entry = resolutionCache[url],
-              Date().timeIntervalSince(entry.date) < cacheTTL else { return nil }
-        return entry
-    }
-
-    private static func storeResolution(for url: String, result: (String, PackageFormat)) {
-        cacheLock.lock(); defer { cacheLock.unlock() }
-        resolutionCache[url] = Resolution(url: result.0, format: result.1, date: Date())
-    }
-
     // MARK: - Preferred package resolution
 
     /// Resolves the best available download URL for a version.
-    /// When `preferTIPA` is true, every .tipa candidate is verified before falling back to .ipa.
+    /// With `preferTIPA`, every .tipa candidate is probed before falling back to .ipa.
     static func resolvePreferredURL(for version: AppVersion,
                                     preferTIPA: Bool) async -> (url: String, format: PackageFormat)? {
-        let key = version.downloadURL + "|" + (preferTIPA ? "tipa" : "ipa")
+        let key = version.downloadURL + "|" + (version.tipaURL ?? "")
+            + "|" + (version.tipaDownloadURL ?? "")
+            + "|" + (preferTIPA ? "tipa" : "ipa")
         if let cached = cachedResolution(for: key) {
             return (cached.url, cached.format)
         }
@@ -203,47 +232,47 @@ enum SourceService {
             : candidates.ipa.map { ($0, .ipa) } + candidates.tipa.map { ($0, .tipa) }
 
         for (url, format) in order {
-            if format == .ipa {
-                // Once every .tipa candidate has failed, accept the declared .ipa URL.
-                if preferTIPA || url == version.downloadURL {
-                    storeResolution(for: key, result: (url, format))
-                    return (url, format)
-                }
-            }
             if await urlExists(url) {
-                storeResolution(for: key, result: (url, format))
+                storeResolution(for: key, url: url, format: format)
                 return (url, format)
             }
         }
 
+        // No server confirmed any candidate; keep the declared URL as a last resort.
         if let fallback = order.first {
-            storeResolution(for: key, result: fallback)
+            storeResolution(for: key, url: fallback.0, format: fallback.1)
             return fallback
+        }
+        let primary = version.downloadURL
+        if !primary.isEmpty {
+            let format: PackageFormat = pathExtension(of: primary) == "tipa" ? .tipa : .ipa
+            storeResolution(for: key, url: primary, format: format)
+            return (primary, format)
         }
         return nil
     }
 
-    /// Resolves versions concurrently in bounded batches so large sources stay responsive.
+    /// Resolves every version across all sources with a bounded concurrency window.
     static func resolveVersions(in apps: [RepoApp], preferTIPA: Bool) async -> [RepoApp] {
-        var resolved = apps
-
         struct Job { let appIndex: Int; let versionIndex: Int; let version: AppVersion }
         var jobs: [Job] = []
-        for (appIndex, app) in resolved.enumerated() {
-            for (versionIndex, version) in app.availableVersions.enumerated() {
-                guard !version.downloadURL.isEmpty else { continue }
+        for (appIndex, app) in apps.enumerated() {
+            for (versionIndex, version) in app.versions.enumerated() {
+                guard !version.downloadURL.isEmpty
+                        || version.tipaURL != nil
+                        || version.tipaDownloadURL != nil
+                        || version.downloadURLTipa != nil else { continue }
                 jobs.append(Job(appIndex: appIndex, versionIndex: versionIndex, version: version))
-                if jobs.count >= 160 { break }
             }
-            if jobs.count >= 160 { break }
         }
-        guard !jobs.isEmpty else { return resolved }
+        guard !jobs.isEmpty else { return apps }
 
-        let batchSize = 8
-        var index = 0
-        while index < jobs.count {
-            let end = min(index + batchSize, jobs.count)
-            let batch = Array(jobs[index..<end])
+        var resolved = apps
+        let maxConcurrent = 12
+        var cursor = 0
+        while cursor < jobs.count {
+            let end = min(cursor + maxConcurrent, jobs.count)
+            let batch = Array(jobs[cursor..<end])
             let results = await withTaskGroup(of: (Int, (String, PackageFormat)?).self) { group in
                 for (offset, job) in batch.enumerated() {
                     group.addTask {
@@ -251,18 +280,20 @@ enum SourceService {
                         return (offset, value)
                     }
                 }
-                var collected: [Int: (String, PackageFormat)?] = [:]
+                var collected: [Int: (String, PackageFormat)] = [:]
                 for await (offset, value) in group {
-                    collected[offset] = value
+                    if let value = value { collected[offset] = value }
                 }
                 return collected
             }
             for (offset, job) in batch.enumerated() {
-                guard let resolution = results[offset] ?? nil else { continue }
+                guard let resolution = results[offset] else { continue }
+                guard job.appIndex < resolved.count,
+                      job.versionIndex < resolved[job.appIndex].versions.count else { continue }
                 resolved[job.appIndex].versions[job.versionIndex].preferredDownloadURL = resolution.0
                 resolved[job.appIndex].versions[job.versionIndex].resolvedFormat = resolution.1
             }
-            index = end
+            cursor = end
         }
         return resolved
     }
@@ -287,9 +318,9 @@ enum SourceService {
         }
 
         var repo = try JSONDecoder().decode(Repo.self, from: data)
+        // Materialize top-level fields into `versions` so `versionIndex` always matches.
         repo.apps = repo.apps.map { app in
             var copy = app
-            // Materialize top-level fields into `versions` so resolution covers them too.
             copy.versions = app.availableVersions
             return copy
         }
