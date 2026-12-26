@@ -1,4 +1,4 @@
-name: Build Unsigned IPA
+name: Build TrollStore IPA
 
 on:
   push:
@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   build:
-    name: Build TrollApps (unsigned)
+    name: Build TrollApps (no Apple signing)
     runs-on: macos-latest
     timeout-minutes: 30
 
@@ -40,7 +40,7 @@ jobs:
             PROVISIONING_PROFILE_SPECIFIER="" \
             clean build
 
-      - name: Package unsigned IPA
+      - name: Package IPA with TrollStore entitlements
         run: |
           APP="$RUNNER_TEMP/DerivedData/Build/Products/Release-iphoneos/TrollApps.app"
           test -d "$APP" || { echo "Build product not found: $APP"; exit 1; }
@@ -48,6 +48,13 @@ jobs:
           cp -R "$APP" build/Payload/TrollApps.app
           rm -rf build/Payload/TrollApps.app/_CodeSignature
           rm -rf build/Payload/TrollApps.app/embedded.mobileprovision
+
+          # No Apple certificate or provisioning profile is used. ldid only embeds
+          # the entitlements plist required by TrollStore's root helper (same as
+          # upstream build.command), enabling silent posix_spawn root installs.
+          brew install ldid
+          ldid -S"TrollApps/TrollApps/TrollApps.entitlements" "build/Payload/TrollApps.app/TrollApps"
+
           cd build
           zip -qry TrollApps-unsigned.ipa Payload
           ls -lh TrollApps-unsigned.ipa

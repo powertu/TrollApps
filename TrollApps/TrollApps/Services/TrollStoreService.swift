@@ -21,29 +21,12 @@ enum TrollStoreService {
         }
 
         let code = TASpawnRoot(helper, ["install", fileURL.path])
-        if code == 0 {
-            didInstall()
-            try? FileManager.default.removeItem(at: fileURL)
-            return .success(())
+        guard code == 0 else {
+            return .failure(AppError("TrollStore 静默安装失败（返回码 \(code)）；请确认 TrollApps 由 TrollStore 安装且 IPA 已注入 TrollStore entitlements"))
         }
-
-        // Some TrollStore builds expect an .ipa extension when installing.
-        // Retry a .tipa package under an .ipa filename before reporting failure.
-        if fileURL.pathExtension.lowercased() == "tipa" {
-            let ipaURL = fileURL.deletingPathExtension().appendingPathExtension("ipa")
-            try? FileManager.default.removeItem(at: ipaURL)
-            if (try? FileManager.default.copyItem(at: fileURL, to: ipaURL)) != nil {
-                let retryCode = TASpawnRoot(helper, ["install", ipaURL.path])
-                try? FileManager.default.removeItem(at: ipaURL)
-                if retryCode == 0 {
-                    didInstall()
-                    try? FileManager.default.removeItem(at: fileURL)
-                    return .success(())
-                }
-            }
-        }
-
-        return .failure(AppError("TrollStore 静默安装失败（返回码 \(code)）"))
+        didInstall()
+        try? FileManager.default.removeItem(at: fileURL)
+        return .success(())
     }
 
     static func uninstallApp(bundleIdentifier: String) -> Result<Void, AppError> {

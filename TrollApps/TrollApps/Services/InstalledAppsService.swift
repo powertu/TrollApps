@@ -54,10 +54,10 @@ enum InstalledAppsService {
         _ = workspace?.perform(NSSelectorFromString("openApplicationWithBundleID:"), with: bundleIdentifier)
     }
 
+    /// Shared staging folder used by upstream TrollApps (/var/mobile/.TrollApps/tmp/).
+    /// Keep this path so TrollStore's root helper can always read the staged package.
     static func temporaryDirectory() -> URL {
-        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
-            ?? FileManager.default.temporaryDirectory
-        return base.appendingPathComponent("TrollAppsDownloads", isDirectory: true)
+        URL(fileURLWithPath: "/var/mobile/.TrollApps/tmp/", isDirectory: true)
     }
 
     static func clearTemporaryFiles() {

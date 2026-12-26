@@ -62,7 +62,7 @@ final class AppState: ObservableObject {
     @Published var showWhatsNew = false
 
     var appVersion: String {
-        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "3.1"
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "3.2"
     }
 
     init() {
@@ -419,8 +419,8 @@ final class AppState: ObservableObject {
                     case .success:
                         queue[index].action = .finished
                         queue[index].progress = 100
-                        queue[index].format = SourceService.pathExtension(of: fileURL.lastPathComponent) == "tipa" ? .tipa : .ipa
-                        queue[index].downloadURL = fileURL.absoluteString
+                        // Keep the resolved package format (TIPA/IPA) from the source,
+                        // even though the staged file is always named .ipa.
                     case .failure(let message):
                         queue[index].errorMessage = message.localizedDescription
                         try? FileManager.default.removeItem(at: fileURL)

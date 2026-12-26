@@ -12,15 +12,12 @@ enum DownloadService {
 
     static func download(item: QueueItem,
                          onProgress: @escaping (Double) -> Void) async -> Result<URL, AppError> {
-        var candidates: [(String, PackageFormat)] = []
+        var candidates: [String] = []
         if let primary = item.downloadURL.map({ SourceService.normalizeURL($0) }), !primary.isEmpty {
-            let format: PackageFormat = item.format
-                ?? (SourceService.pathExtension(of: primary) == "tipa" ? .tipa : .ipa)
-            candidates.append((primary, format))
+            candidates.append(primary)
         }
         if let fallback = item.fallbackDownloadURL.map({ SourceService.normalizeURL($0) }), !fallback.isEmpty {
-            let format: PackageFormat = SourceService.pathExtension(of: fallback) == "tipa" ? .tipa : .ipa
-            candidates.append((fallback, format))
+            candidates.append(fallback)
         }
 
         guard !candidates.isEmpty else {
@@ -28,10 +25,12 @@ enum DownloadService {
         }
 
         for (index, candidate) in candidates.enumerated() {
+            // Upstream TrollApps always stages packages as <UUID>.ipa, even when
+            // the source URL is .tipa. TrollStore's helper expects this layout.
             let destination = InstalledAppsService.temporaryDirectory()
-                .appendingPathComponent("\(item.id.uuidString).\(candidate.1.rawValue)")
+                .appendingPathComponent("\(item.id.uuidString).ipa")
             do {
-                let url = try await performDownload(candidate.0, to: destination, onProgress: onProgress)
+                let url = try await performDownload(candidate, to: destination, onProgress: onProgress)
                 return .success(url)
             } catch {
                 if index + 1 < candidates.count {

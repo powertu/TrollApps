@@ -11,7 +11,7 @@
 - **已安装应用批量更新**：一键更新全部过期应用，或进入选择模式勾选指定应用；带更新角标与版本比较。
 - **最低系统版本标签**：列表、详情与更新候选显示 `iOS xx+` 徽章，当前系统不满足时橙色提示。
 - **历史版本可选**：应用详情聚合同一 Bundle ID 的全部历史版本（含来源软件源），支持选择并降级安装。
-- 免签名 GitHub Actions 自动编译 IPA。
+- GitHub Actions 自动编译并注入 TrollStore entitlements（无需 Apple 证书或描述文件）。
 
 ## 构建（无需 Mac、无需签名证书）
 
@@ -24,9 +24,9 @@ xcodebuild -project TrollApps/TrollApps.xcodeproj -scheme TrollApps \
   CODE_SIGN_IDENTITY="" clean build
 ```
 
-随后把 `TrollApps.app` 打包为 `Payload/` 并压缩成 `TrollApps-unsigned.ipa`，作为 Actions Artifact 提供下载；推送 `v*` 标签时会自动附带到 GitHub Release。
+随后把 `TrollApps.app` 打包为 `Payload/`，用 `ldid -S TrollApps/TrollApps/TrollApps.entitlements` 把权限写入 Mach-O，再压缩成 `TrollApps-unsigned.ipa`，作为 Actions Artifact 提供下载；推送 `v*` 标签时会自动附带到 GitHub Release。
 
-> 说明：iOS 应用的编译必须使用 macOS + Xcode（苹果工具链限制），但**不需要你本机有 Mac**，使用 GitHub 免费的托管 macOS 运行器即可。产出物未做任何证书签名，也未使用 `ldid` 伪签名；TrollStore 在安装时会自行处理签名与权限。若个别环境需要 `ldid` 伪签名，仓库内附带了 `TrollApps/TrollApps/TrollApps.entitlements` 供参考。
+> 说明：iOS 应用的编译必须使用 macOS + Xcode（苹果工具链限制），但**不需要你本机有 Mac**，使用 GitHub 免费的托管 macOS 运行器即可。整个流程**不使用任何 Apple 签名证书、描述文件，也不调用 `codesign`**。但与原仓库 `build.command` 相同，必须用 `ldid -S` 把 `TrollApps.entitlements` 以伪签名形式嵌入可执行文件——这是 `com.apple.private.persona-mgmt` 生效、`posix_spawn` 得以提权到 root 并调用 `trollstorehelper install` 的必要条件。包内无 `_CodeSignature` 目录、无 `embedded.mobileprovision`，可直接用 TrollStore 安装。原因与逐项对照见 [静默安装审核报告](docs/SILENT_INSTALL.md)。
 
 ## 运行环境要求
 
@@ -44,8 +44,9 @@ TrollApps/
     Managers/AppState.swift     # @MainActor 全局状态
     Views/                      # 原生 SwiftUI 页面与组件
     Bridging/                   # spawnRoot 与 LaunchServices 安全桥接
-    TrollApps.entitlements      # TrollStore 权限参考
-.github/workflows/build.yml     # 免签名 IPA 自动构建
+    SpringBoardFoundation.tbd   # SBFApplication 链接存根（对齐上游）
+    TrollApps.entitlements      # TrollStore 权限（由 ldid 伪签名嵌入）
+.github/workflows/build.yml     # 免 Apple 证书 IPA 自动构建
 scripts/generate_xcodeproj.py   # 重新生成 pbxproj 的脚本
 docs/CRASH_FIXES.md             # iOS 16 / iPadOS 17 崩溃修复对照表
 docs/SOURCE_FORMAT.md           # 软件源 JSON 与 .tipa 优先规则

@@ -11,6 +11,11 @@ struct WhatsNewView: View {
     var body: some View {
         NavigationStack {
             List {
+                Section("3.2 静默安装对齐修复") {
+                    Label("构建时注入 TrollStore entitlements（无需 Apple 证书），root persona 提权才能生效", systemImage: "key.fill")
+                    Label("按上游方式经 SpringBoardFoundation 的 SBFApplication 定位 trollstorehelper", systemImage: "location.circle")
+                    Label("安装包统一暂存至 /var/mobile/.TrollApps/tmp/<UUID>.ipa，与上游完全一致", systemImage: "folder")
+                }
                 Section("3.1 新功能与修复") {
                     Label("队列批量静默安装：直接调用 TrollStore root helper，不再跳转 TrollStore", systemImage: "bolt.fill")
                     Label("修复多订阅源下 .tipa 优先失效：刷新与入队双重探测，支持全部版本", systemImage: "doc.zipper")

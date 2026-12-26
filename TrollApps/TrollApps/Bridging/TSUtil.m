@@ -1,9 +1,11 @@
 //
 //  TSUtil.m
 //  Root spawn helper + safe runtime LaunchServices / icon queries.
+//  Aligned with upstream TrollApps' InstallManager + TSUtil implementation.
 //
 
 #import "TrollApps-Bridging-Header.h"
+#import <dlfcn.h>
 #import <spawn.h>
 #import <sys/wait.h>
 #import <stdlib.h>
@@ -18,7 +20,7 @@ extern int posix_spawnattr_set_persona_uid_np(const posix_spawnattr_t *__restric
 extern int posix_spawnattr_set_persona_gid_np(const posix_spawnattr_t *__restrict, uid_t);
 
 int TASpawnRoot(NSString *path, NSArray<NSString *> *arguments) {
-    if (path.length == 0 || ![[NSFileManager defaultManager] isExecutableFileAtPath:path]) {
+    if (path.length == 0) {
         return -1;
     }
 
@@ -42,9 +44,12 @@ int TASpawnRoot(NSString *path, NSArray<NSString *> *arguments) {
 
     posix_spawnattr_t attr;
     posix_spawnattr_init(&attr);
-    posix_spawnattr_set_persona_np(&attr, 99, TA_POSIX_SPAWN_PERSONA_FLAGS_OVERRIDE);
+    int personaError = posix_spawnattr_set_persona_np(&attr, 99, TA_POSIX_SPAWN_PERSONA_FLAGS_OVERRIDE);
     posix_spawnattr_set_persona_uid_np(&attr, 0);
     posix_spawnattr_set_persona_gid_np(&attr, 0);
+    if (personaError != 0) {
+        NSLog(@"[TrollApps] posix_spawnattr_set_persona_np failed: %d (missing persona-mgmt entitlement?)", personaError);
+    }
 
     posix_spawn_file_actions_t actions;
     posix_spawn_file_actions_init(&actions);
@@ -59,23 +64,21 @@ int TASpawnRoot(NSString *path, NSArray<NSString *> *arguments) {
     free(argsC);
 
     if (spawnError != 0) {
+        NSLog(@"[TrollApps] posix_spawn error %d for %@", spawnError, path);
         return spawnError;
     }
 
-    int status = 0;
-    while (waitpid(pid, &status, 0) == -1) {
-        if (errno != EINTR) {
-            return -4;
+    int status = -200;
+    do {
+        if (waitpid(pid, &status, 0) != -1) {
+            NSLog(@"[TrollApps] Child status %d", WEXITSTATUS(status));
+        } else {
+            perror("waitpid");
+            return -222;
         }
-    }
+    } while (!WIFEXITED(status) && !WIFSIGNALED(status));
 
-    if (WIFEXITED(status)) {
-        return WEXITSTATUS(status);
-    }
-    if (WIFSIGNALED(status)) {
-        return -WTERMSIG(status);
-    }
-    return -5;
+    return WEXITSTATUS(status);
 }
 
 NSArray<NSURL *> *TAAllInstalledBundleURLs(void) {
@@ -132,31 +135,20 @@ NSString *TATrollStoreHelperPath(void) {
         return isExecutable(helper) ? helper : nil;
     };
 
-    // 1. SpringBoardFoundation lookup (same mechanism as upstream TrollApps).
+    // 1. Exact upstream path: SBFApplication(applicationBundleIdentifier: "com.opa334.TrollStore")
+    //    Force SpringBoardFoundation to load even if dyld has not linked it lazily.
+    dlopen("/System/Library/PrivateFrameworks/SpringBoardFoundation.framework/SpringBoardFoundation", RTLD_NOW);
     Class appClass = NSClassFromString(@"SBFApplication");
     if (appClass) {
-        SEL sel = NSSelectorFromString(@"applicationBundleIdentifier:");
-        NSMethodSignature *sig = [appClass methodSignatureForSelector:sel];
-        if (sig) {
-            NSInvocation *inv = [NSInvocation invocationWithMethodSignature:sig];
-            inv.selector = sel;
-            inv.target = appClass;
-            NSString *bundleID = @"com.opa334.TrollStore";
-            [inv setArgument:&bundleID atIndex:2];
-            @try {
-                [inv invoke];
-                id __unsafe_unretained app = nil;
-                [inv getReturnValue:&app];
-                if (app) {
-                    id url = [app valueForKey:@"bundleURL"];
-                    if ([url isKindOfClass:[NSURL class]]) {
-                        NSString *found = helperInBundle([(NSURL *)url path]);
-                        if (found) { return found; }
-                    }
-                }
-            } @catch (NSException *exception) {
-                // Fall through to the next lookup strategy.
+        @try {
+            SBFApplication *app = [[appClass alloc] initWithApplicationBundleIdentifier:@"com.opa334.TrollStore"];
+            NSURL *bundleURL = app.bundleURL;
+            if (bundleURL) {
+                NSString *found = helperInBundle(bundleURL.path);
+                if (found) { return found; }
             }
+        } @catch (NSException *exception) {
+            NSLog(@"[TrollApps] SBFApplication lookup failed: %@", exception);
         }
     }
 
