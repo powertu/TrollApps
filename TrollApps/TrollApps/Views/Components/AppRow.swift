@@ -1,8 +1,8 @@
 //
 //  AppRow.swift
-//  Reusable app list row.
-//  Uses a sibling NavigationLink (not a hidden EmptyView link inside ZStack,
-//  which crashes SwiftUI List on iOS 16 when search recomputes rows).
+//  Reusable app list row rendered inside a ScrollView + LazyVStack card.
+//  Avoids SwiftUI List's iOS 16 diffable data source entirely, and avoids
+//  hidden NavigationLink(value:) { EmptyView() } cells which crash on iOS 16.
 //
 
 import SwiftUI
@@ -25,11 +25,10 @@ struct AppRow: View {
             if let version = version {
                 ActionButton(app: app, version: version)
                     .fixedSize()
-                    .padding(.trailing, 14)
+                    .padding(.trailing, 4)
             }
         }
-        .padding(.vertical, 8)
-        .padding(.leading, 14)
+        .cardStyle()
     }
 
     private var rowContent: some View {
@@ -77,7 +76,7 @@ struct AppRow: View {
             if showScreenshots && !app.screenshotURLs.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
-                        ForEach(app.screenshotURLs, id: \.self) { url in
+                        ForEach(Array(app.screenshotURLs.prefix(6)), id: \.self) { url in
                             RemoteImage(urlString: url, size: 160, cornerRadius: 12)
                         }
                     }

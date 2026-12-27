@@ -1,5 +1,6 @@
 //
 //  FeaturedView.swift
+//  ScrollView + LazyVStack (no iOS 16 diffable List).
 //
 
 import SwiftUI
@@ -27,17 +28,23 @@ struct FeaturedView: View {
                         message: "软件源加载完成后，精选应用会显示在这里。"
                     )
                 } else {
-                    List {
-                        ForEach(Array(sections.enumerated()), id: \.offset) { _, entry in
-                            let (title, apps) = entry
-                            Section(header: Text(title)) {
-                                ForEach(apps) { app in
-                                    AppRow(app: app)
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 14) {
+                            ForEach(Array(sections.enumerated()), id: \.offset) { _, entry in
+                                let (title, apps) = entry
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Text(title)
+                                        .font(.headline)
+                                        .padding(.horizontal, 4)
+                                    ForEach(apps) { app in
+                                        AppRow(app: app)
+                                    }
                                 }
                             }
                         }
+                        .padding(12)
                     }
-                    .listStyle(.insetGrouped)
+                    .background(Color(.systemGroupedBackground))
                 }
             }
             .navigationTitle("精选")

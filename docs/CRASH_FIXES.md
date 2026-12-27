@@ -28,6 +28,18 @@
 | 4 | `AddSourceView` 在 `Task` 中非主线程修改 `@State` 并调用 `dismiss()`；`Form` + `TextField` 嵌在外层 `NavigationStack` 的 `.sheet` 中 | iOS 16：输入/提交订阅源时主线程检查失败或 sheet 布局崩溃 | 改为自带 `NavigationStack` 的 `List`，`@MainActor` 提交方法 + `Task { @MainActor in }`，键盘/输入使用最小 modifier 组合 |
 | 5 | `SourcesView` 编辑模式下 `List(selection:)` 与 `.swipeActions` 同时存在 | iOS 16：编辑模式切换时列表崩溃 | `sourceRow` 按 `editMode` 分支，仅非编辑模式附加 `.swipeActions` |
 
+## 3.2.2 彻底移除 iOS 16 崩溃源（输入订阅源 / 搜索闪退）
+
+3.2.1 只修复了重复 ID 与 `.searchable`，闪退仍然存在，说明根因在 **SwiftUI 的 `UICollectionViewDiffableDataSource` 与 `UIPresentationController`**，而非数据模型。3.2.2 做结构性重构：
+
+| # | 根因 | 触发路径 | 修复 |
+|---|---|---|---|
+| 1 | iOS 16 `List` / `Form` 内部使用 `UICollectionViewDiffableDataSource`，当 `TextField` 位于 `List` 中或搜索输入实时改变 `List` 行数时，collection view 在快照更新与键盘/第一响应者切换之间触发 `NSInternalInconsistencyException: Invalid update: invalid number of items in section` | 输入订阅源、点击搜索并输入文字 | 全应用移除 `List` 与 `Form`：输入源、浏览、源详情、软件源列表、已安装、精选、队列、设置、更新说明全部改为 `ScrollView + LazyVStack`；搜索栏为普通 `VStack` 头部，不再使用 `.safeAreaInset` 或 `.searchable` |
+| 2 | `RootView` 上同时挂载多个 `.sheet` / `.fullScreenCover`；iOS 16 在同一运行循环内出现两个 sheet 状态变化时抛出“Attempt to present … while … is already presenting” | 首次启动弹更新说明时添加源/打开队列、重置源等 | 引入 `AppSheet` 单一呈现协调器（`activeSheet`），所有弹窗由一个 `item` binding 驱动，物理上不可能双重呈现；去掉 `.presentationDetents` 自定义表单配置 |
+| 3 | `List(selection:)` + `EditMode` + `.swipeActions` 在 iOS 16 切换编辑模式时插入/删除行导致 diff 崩溃 | 软件源/已安装页编辑模式 | 改为 `ScrollView + LazyVStack` + 显式勾选圆钮与删除按钮，彻底移除 `EditMode` 与 `swipeActions` |
+| 4 | `Dictionary(uniqueKeysWithValues:)` 遇到重复 key 直接 `fatalError`；`sourceURLs` 来自旧版 UserDefaults 可能含重复地址 | 刷新、已安装页渲染 | 改为带去重的安全构造；`AppState.init()` 与 `addSource()` 对源地址去重 |
+| 5 | `AppRow` 中 `NavigationLink` 依赖 `List` cell 复用与 `.buttonStyle(.plain)` | 搜索结果滚动/点击 | `NavigationLink` 改为 `LazyVStack` 卡片内布局，并限制截图数量为 6 张以降低 iOS 16 `AsyncImage` 内存压力 |
+
 ## 兼容性说明
 
 - 最低部署版本：`iOS 16.0`（原生 `NavigationStack`、`AsyncImage`、`presentationDetents` 所需）。

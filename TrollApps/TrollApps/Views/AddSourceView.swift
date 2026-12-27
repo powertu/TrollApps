@@ -1,23 +1,33 @@
 //
 //  AddSourceView.swift
 //  iOS 16 / iPadOS 17 safe source input sheet.
+//  No List / Form / presentationDetents: on iOS 16 a TextField hosted inside a
+//  diffable-data-source List can crash while typing or when the keyboard appears.
 //
 
 import SwiftUI
 
 struct AddSourceView: View {
     @EnvironmentObject var state: AppState
-    @Environment(\.dismiss) private var dismiss
     @State private var urlText = ""
     @State private var isAdding = false
 
     var body: some View {
         NavigationStack {
-            List {
-                Section {
-                    TextField("https://example.com/apps.json", text: $urlText)
-                        .keyboardType(.URL)
-                        .autocorrectionDisabled()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("软件源地址")
+                            .font(.headline)
+                        TextField("https://example.com/apps.json", text: $urlText)
+                            .textFieldStyle(.roundedBorder)
+                            .keyboardType(.URL)
+                            .autocorrectionDisabled()
+                            .textInputAutocapitalization(.never)
+                        Text("支持 JSON 软件源地址、repo[Base64] 分享码，或 trollapps://add?url= 链接。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
 
                     HStack(spacing: 10) {
                         Button(isAdding ? "正在验证…" : "添加") {
@@ -35,19 +45,15 @@ struct AddSourceView: View {
                         .buttonStyle(.bordered)
                         .controlSize(.regular)
                     }
-                    .listRowBackground(Color.clear)
-                } header: {
-                    Text("添加软件源")
-                } footer: {
-                    Text("支持 JSON 软件源地址、repo[Base64] 分享码，或 trollapps://add?url= 链接。")
                 }
+                .padding(20)
             }
-            .listStyle(.insetGrouped)
+            .background(Color(.systemGroupedBackground))
             .navigationTitle("添加软件源")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("取消") { dismiss() }
+                    Button("取消") { state.activeSheet = nil }
                 }
             }
         }
@@ -59,14 +65,12 @@ struct AddSourceView: View {
         let raw = urlText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !raw.isEmpty else { return }
         isAdding = true
-        // Explicitly hop back to MainActor before mutating @State or calling
-        // dismiss(); calling SwiftUI dismiss off the main thread crashes on iOS 16.
         Task { @MainActor in
             let added = await state.addSource(raw)
             isAdding = false
             if added {
                 urlText = ""
-                dismiss()
+                state.activeSheet = nil
             }
         }
     }

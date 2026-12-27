@@ -52,7 +52,7 @@ struct AppDetailView: View {
                 if !app.screenshotURLs.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 10) {
-                            ForEach(app.screenshotURLs, id: \.self) { url in
+                            ForEach(Array(app.screenshotURLs.prefix(6)), id: \.self) { url in
                                 RemoteImage(urlString: url, size: 180, cornerRadius: 12)
                             }
                         }

@@ -25,7 +25,7 @@ xcodebuild -project TrollApps/TrollApps.xcodeproj -scheme TrollApps \
   CODE_SIGN_IDENTITY="" clean build
 ```
 
-随后把 `TrollApps.app` 打包为 `Payload/`，用 `ldid -S TrollApps/TrollApps/TrollApps.entitlements` 把权限写入 Mach-O，再压缩成 `TrollApps-unsigned.ipa`，作为 Actions Artifact 提供下载；推送 `v*` 标签时会自动附带到 GitHub Release。
+随后把 `TrollApps.app` 打包为 `Payload/`，用 `ldid -S TrollApps/TrollApps/TrollApps.entitlements` 把权限写入 Mach-O，再压缩成 `TrollApps-unsigned.tipa`（统一 `.tipa` 后缀），作为 Actions Artifact 提供下载；推送 `v*` 标签时会自动附带到 GitHub Release。
 
 > 说明：iOS 应用的编译必须使用 macOS + Xcode（苹果工具链限制），但**不需要你本机有 Mac**，使用 GitHub 免费的托管 macOS 运行器即可。整个流程**不使用任何 Apple 签名证书、描述文件，也不调用 `codesign`**。但与原仓库 `build.command` 相同，必须用 `ldid -S` 把 `TrollApps.entitlements` 以伪签名形式嵌入可执行文件——这是 `com.apple.private.persona-mgmt` 生效、`posix_spawn` 得以提权到 root 并调用 `trollstorehelper install` 的必要条件。包内无 `_CodeSignature` 目录、无 `embedded.mobileprovision`，可直接用 TrollStore 安装。原因与逐项对照见 [静默安装审核报告](docs/SILENT_INSTALL.md)。
 

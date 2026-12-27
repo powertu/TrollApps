@@ -1,7 +1,8 @@
 //
 //  RootView.swift
-//  Native TabView + native sheet presentation (no BottomSheet / SwipeActions /
-//  SwiftUIIntrospect hacks that crash on iOS 16 and iPadOS 17).
+//  Single presentation coordinator (one sheet at a time) + native TabView.
+//  No .presentationDetents / custom sheet presentation controllers on iOS 16,
+//  which are a common source of UIPresentationController crashes.
 //
 
 import SwiftUI
@@ -16,20 +17,15 @@ struct RootView: View {
         Group {
             if isPad {
                 tabContent
-                    .fullScreenCover(isPresented: $state.showQueue) {
-                        QueueView()
+                    .fullScreenCover(item: $state.activeSheet) { sheet in
+                        sheetContent(sheet)
                     }
             } else {
                 tabContent
-                    .sheet(isPresented: $state.showQueue) {
-                        QueueView()
-                            .presentationDetents([.medium, .large])
-                            .presentationDragIndicator(.visible)
+                    .sheet(item: $state.activeSheet) { sheet in
+                        sheetContent(sheet)
                     }
             }
-        }
-        .sheet(isPresented: $state.showWhatsNew) {
-            WhatsNewView()
         }
         .alert(item: $state.alert) { alert in
             Alert(title: Text(alert.title),
@@ -41,6 +37,18 @@ struct RootView: View {
         }
         .onOpenURL { url in
             handleURL(url)
+        }
+    }
+
+    @ViewBuilder
+    private func sheetContent(_ sheet: AppSheet) -> some View {
+        switch sheet {
+        case .queue:
+            QueueView()
+        case .whatsNew:
+            WhatsNewView()
+        case .addSource:
+            AddSourceView()
         }
     }
 

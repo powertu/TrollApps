@@ -15,6 +15,24 @@ struct AppAlert: Identifiable, Equatable {
     let message: String
 }
 
+/// Single presentation coordinator. iOS 16 / iPadOS 17 can crash when two
+/// independent `.sheet` modifiers become true in the same run loop
+/// ("Attempt to present ... while ... is already presenting").
+/// Routing every sheet through one optional value makes overlap impossible.
+enum AppSheet: Identifiable, Equatable {
+    case queue
+    case whatsNew
+    case addSource
+
+    var id: Int {
+        switch self {
+        case .queue: return 1
+        case .whatsNew: return 2
+        case .addSource: return 3
+        }
+    }
+}
+
 @MainActor
 final class AppState: ObservableObject {
 
@@ -61,28 +79,29 @@ final class AppState: ObservableObject {
     @Published var queue: [QueueItem] = []
     @Published var isRefreshing = false
     @Published var isProcessingQueue = false
-    @Published var showQueue = false
+    @Published var activeSheet: AppSheet?
     @Published var lastRefresh: Date?
     @Published var alert: AppAlert?
-    @Published var showWhatsNew = false
 
     var appVersion: String {
-        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "3.2.1"
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "3.2.2"
     }
 
     init() {
         let defaults = UserDefaults.standard
-        if let saved = defaults.array(forKey: "repos") as? [String], !saved.isEmpty {
-            // Migrate users who never customized the old default sources.
-            sourceURLs = Set(saved) == Self.legacyDefaultSources ? Self.defaultSources : saved
-        } else {
-            sourceURLs = Self.defaultSources
-        }
+        let saved = defaults.array(forKey: "repos") as? [String] ?? []
+        let rawSources = saved.isEmpty
+            ? Self.defaultSources
+            : (Set(saved) == Self.legacyDefaultSources ? Self.defaultSources : saved)
+        // Deduplicate persisted URLs: Dictionary(uniqueKeysWithValues:) in refresh()
+        // and SwiftUI ForEach both trap on duplicate identifiers.
+        var seen = Set<String>()
+        sourceURLs = rawSources.filter { seen.insert($0).inserted }
         preferTIPA = defaults.object(forKey: "prefer_tipa") as? Bool ?? true
         skipInstallPrompt = defaults.object(forKey: "skip_install_prompt") as? Bool ?? true
         compactSources = defaults.object(forKey: "compact_repo_view") as? Bool ?? false
         appLanguage = defaults.string(forKey: "lang") ?? ""
-        showWhatsNew = defaults.string(forKey: "appVersion") != appVersion
+        activeSheet = defaults.string(forKey: "appVersion") != appVersion ? .whatsNew : nil
         installedApps = InstalledAppsService.installedApps()
     }
 
@@ -249,9 +268,12 @@ final class AppState: ObservableObject {
             }
         }
 
-        // Preserve original source order.
-        let order = Dictionary(uniqueKeysWithValues: urls.enumerated().map { ($0.element, $0.offset) })
-        sources = fetched.sorted { (order[$0.url] ?? 0) < (order[$1.url] ?? 0) }
+        // Preserve original source order without trapping on duplicate URLs.
+        var order: [String: Int] = [:]
+        for (offset, url) in urls.enumerated() where order[url] == nil {
+            order[url] = offset
+        }
+        sources = fetched.sorted { (order[$0.url] ?? Int.max) < (order[$1.url] ?? Int.max) }
         brokenSources = broken
         installedApps = InstalledAppsService.installedApps()
         lastRefresh = Date()
@@ -261,12 +283,14 @@ final class AppState: ObservableObject {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
 
-        let urls: [String]
-        if let decoded = SourceService.decodeSources(trimmed) {
-            urls = decoded
+        let decoded: [String]
+        if let bundle = SourceService.decodeSources(trimmed) {
+            decoded = bundle
         } else {
-            urls = [SourceService.normalizeURL(trimmed)]
+            decoded = [SourceService.normalizeURL(trimmed)]
         }
+        var seen = Set<String>()
+        let urls = decoded.filter { seen.insert($0).inserted }
 
         var added = 0
         for url in urls where !sourceURLs.contains(url) {
@@ -301,12 +325,12 @@ final class AppState: ObservableObject {
     func resetSources() {
         sourceURLs = Self.defaultSources
         UserDefaults.standard.removeObject(forKey: "appVersion")
-        showWhatsNew = true
+        activeSheet = .whatsNew
         Task { await refresh() }
     }
 
     func dismissWhatsNew() {
-        showWhatsNew = false
+        activeSheet = nil
         UserDefaults.standard.set(appVersion, forKey: "appVersion")
     }
 
@@ -339,7 +363,7 @@ final class AppState: ObservableObject {
                              fallbackDownloadURL: fallback,
                              format: format)
         queue.append(item)
-        showQueue = true
+        activeSheet = .queue
     }
 
     func removeQueueItem(_ id: UUID) {
@@ -386,7 +410,7 @@ final class AppState: ObservableObject {
         }
 
         if added > 0 {
-            showQueue = true
+            activeSheet = .queue
             await processQueue()
         } else if skippedSelf {
             alert = AppAlert(title: "仅 TrollApps 自身有更新", message: "请前往应用详情手动更新 TrollApps。")
@@ -399,7 +423,7 @@ final class AppState: ObservableObject {
     func processQueue() async {
         guard !isProcessingQueue, !queue.isEmpty else { return }
         isProcessingQueue = true
-        showQueue = true
+        activeSheet = .queue
         defer { isProcessingQueue = false }
 
         var index = 0

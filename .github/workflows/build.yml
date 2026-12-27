@@ -56,20 +56,20 @@ jobs:
           ldid -S"TrollApps/TrollApps/TrollApps.entitlements" "build/Payload/TrollApps.app/TrollApps"
 
           cd build
-          zip -qry TrollApps-unsigned.ipa Payload
-          ls -lh TrollApps-unsigned.ipa
+          zip -qry TrollApps-unsigned.tipa Payload
+          ls -lh TrollApps-unsigned.tipa
 
-      - name: Upload IPA artifact
+      - name: Upload TIPA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: TrollApps-unsigned-ipa
-          path: build/TrollApps-unsigned.ipa
+          name: TrollApps-unsigned-tipa
+          path: build/TrollApps-unsigned.tipa
           if-no-files-found: error
           retention-days: 30
 
-      - name: Attach IPA to GitHub Release
+      - name: Attach TIPA to GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          files: build/TrollApps-unsigned.ipa
+          files: build/TrollApps-unsigned.tipa
           generate_release_notes: true

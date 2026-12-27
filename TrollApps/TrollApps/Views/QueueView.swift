@@ -1,13 +1,12 @@
 //
 //  QueueView.swift
-//  Native sheet content; safe progress rendering and native swipe actions.
+//  Native sheet content; ScrollView + LazyVStack instead of List/swipeActions.
 //
 
 import SwiftUI
 
 struct QueueView: View {
     @EnvironmentObject var state: AppState
-    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
@@ -18,28 +17,22 @@ struct QueueView: View {
                         message: "从软件源获取应用或执行批量更新后，任务会显示在这里。"
                     )
                 } else {
-                    List {
-                        ForEach(state.queue) { item in
-                            queueRow(item)
-                                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                                    if !state.isProcessingQueue {
-                                        Button(role: .destructive) {
-                                            state.removeQueueItem(item.id)
-                                        } label: {
-                                            Label("移除", systemImage: "trash")
-                                        }
-                                    }
-                                }
+                    ScrollView {
+                        LazyVStack(spacing: 10) {
+                            ForEach(state.queue) { item in
+                                queueRow(item)
+                            }
                         }
+                        .padding(12)
                     }
-                    .listStyle(.insetGrouped)
+                    .background(Color(.systemGroupedBackground))
                 }
             }
             .navigationTitle("下载队列")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("关闭") { dismiss() }
+                    Button("关闭") { state.activeSheet = nil }
                         .disabled(state.isProcessingQueue)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
@@ -110,7 +103,16 @@ struct QueueView: View {
                 }
             }
             Spacer()
+            if !state.isProcessingQueue {
+                Button(role: .destructive) {
+                    state.removeQueueItem(item.id)
+                } label: {
+                    Image(systemName: "trash")
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.pink)
+            }
         }
-        .padding(.vertical, 4)
+        .cardStyle()
     }
 }

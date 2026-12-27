@@ -1,7 +1,8 @@
 //
 //  BrowseView.swift
-//  Uses a plain top search bar instead of .searchable on iOS 16 NavigationStack,
-//  which can crash when the filtered List recomputes its diffable data source.
+//  iOS 16 safe search: plain VStack header + ScrollView/LazyVStack results.
+//  No .searchable (UISearchController), no .safeAreaInset, no List diffable
+//  data source — all three are known iOS 16 crash triggers while typing.
 //
 
 import SwiftUI
@@ -14,8 +15,8 @@ struct BrowseView: View {
     private var filteredApps: [RepoApp] {
         let apps = state.allApps
         let sorted = apps.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-        guard !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return sorted }
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !query.isEmpty else { return sorted }
         return sorted.filter {
             $0.name.lowercased().contains(query) ||
             ($0.bundleIdentifier?.lowercased().contains(query) ?? false) ||
@@ -25,13 +26,20 @@ struct BrowseView: View {
 
     var body: some View {
         NavigationStack {
-            List(filteredApps) { app in
-                AppRow(app: app, showScreenshots: showScreenshots)
-            }
-            .listStyle(.insetGrouped)
-            .safeAreaInset(edge: .top, spacing: 0) {
+            VStack(spacing: 0) {
                 searchBar
+                Divider()
+                ScrollView {
+                    LazyVStack(spacing: 10) {
+                        ForEach(filteredApps) { app in
+                            AppRow(app: app, showScreenshots: showScreenshots)
+                        }
+                    }
+                    .padding(12)
+                }
+                .background(Color(.systemGroupedBackground))
             }
+            .background(Color(.systemGroupedBackground))
             .navigationTitle("浏览")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -56,7 +64,8 @@ struct BrowseView: View {
             TextField("搜索应用名称、Bundle ID 或开发者", text: $searchText)
                 .textFieldStyle(.plain)
                 .autocorrectionDisabled()
-                .frame(minHeight: 32)
+                .textInputAutocapitalization(.never)
+                .frame(minHeight: 34)
             if !searchText.isEmpty {
                 Button {
                     searchText = ""
@@ -69,6 +78,6 @@ struct BrowseView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(Color(.systemGroupedBackground))
+        .background(Color(.secondarySystemGroupedBackground))
     }
 }

@@ -1,6 +1,7 @@
 //
 //  InstalledView.swift
 //  Installed TrollStore apps + batch update support.
+//  ScrollView + LazyVStack avoids iOS 16 List(selection:) / swipeActions crashes.
 //
 
 import SwiftUI
@@ -8,7 +9,7 @@ import SwiftUI
 struct InstalledView: View {
     @EnvironmentObject var state: AppState
     @State private var selection = Set<String>()
-    @State private var editMode: EditMode = .inactive
+    @State private var isEditing = false
     @State private var isChecking = false
 
     private var installed: [InstalledApp] {
@@ -16,7 +17,11 @@ struct InstalledView: View {
     }
 
     private var candidatesByID: [String: UpdateCandidate] {
-        Dictionary(uniqueKeysWithValues: state.updateCandidates.map { ($0.bundleIdentifier, $0) })
+        var result: [String: UpdateCandidate] = [:]
+        for candidate in state.updateCandidates where result[candidate.bundleIdentifier] == nil {
+            result[candidate.bundleIdentifier] = candidate
+        }
+        return result
     }
 
     var body: some View {
@@ -28,39 +33,32 @@ struct InstalledView: View {
                         message: "由 TrollStore 安装的应用会显示在这里，并支持批量检查更新。"
                     )
                 } else {
-                    List(selection: $selection) {
-                        ForEach(installed) { app in
-                            installedRow(app)
-                                .contextMenu {
-                                    Button("打开") { state.openApp(app.id) }
-                                        .disabled(app.id == Bundle.main.bundleIdentifier)
-                                    if app.id != "com.opa334.TrollStore" && app.id != Bundle.main.bundleIdentifier {
-                                        Button("卸载", role: .destructive) {
-                                            Task { await state.uninstall(app: app) }
+                    ScrollView {
+                        LazyVStack(spacing: 10) {
+                            ForEach(installed) { app in
+                                installedRow(app)
+                                    .contextMenu {
+                                        Button("打开") { state.openApp(app.id) }
+                                            .disabled(app.id == Bundle.main.bundleIdentifier)
+                                        if app.id != "com.opa334.TrollStore" && app.id != Bundle.main.bundleIdentifier {
+                                            Button("卸载", role: .destructive) {
+                                                Task { await state.uninstall(app: app) }
+                                            }
                                         }
                                     }
-                                }
-                                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                    if app.id != "com.opa334.TrollStore" && app.id != Bundle.main.bundleIdentifier {
-                                        Button(role: .destructive) {
-                                            Task { await state.uninstall(app: app) }
-                                        } label: {
-                                            Label("卸载", systemImage: "trash")
-                                        }
-                                    }
-                                }
+                            }
                         }
+                        .padding(12)
                     }
-                    .listStyle(.insetGrouped)
+                    .background(Color(.systemGroupedBackground))
                 }
             }
             .navigationTitle("已安装")
-            .environment(\.editMode, $editMode)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button(editMode == .active ? "完成" : "选择") {
-                        withAnimation { editMode = (editMode == .active) ? .inactive : .active }
-                        if editMode == .active { selection.removeAll() }
+                    Button(isEditing ? "完成" : "选择") {
+                        isEditing.toggle()
+                        if !isEditing { selection.removeAll() }
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
@@ -69,7 +67,7 @@ struct InstalledView: View {
                             Button("更新所选 (\(selection.count))") {
                                 Task { await state.enqueueBatchUpdates(bundleIDs: selection) }
                                 selection.removeAll()
-                                editMode = .inactive
+                                isEditing = false
                             }
                         } else {
                             Button(isChecking ? "检查中" : "检查更新") {
@@ -99,7 +97,20 @@ struct InstalledView: View {
 
     @ViewBuilder
     private func installedRow(_ app: InstalledApp) -> some View {
+        let canModify = app.id != "com.opa334.TrollStore" && app.id != Bundle.main.bundleIdentifier
+        let selected = selection.contains(app.id)
         HStack(spacing: 10) {
+            if isEditing {
+                Button {
+                    if selected { selection.remove(app.id) } else { selection.insert(app.id) }
+                } label: {
+                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                        .foregroundStyle(selected ? Color.pink : Color.secondary)
+                        .font(.title3)
+                }
+                .buttonStyle(.plain)
+            }
+
             Group {
                 if let icon = app.icon {
                     Image(uiImage: icon).resizable()
@@ -141,14 +152,23 @@ struct InstalledView: View {
 
             Spacer(minLength: 8)
 
-            if editMode == .inactive {
+            if isEditing {
+                if canModify {
+                    Button(role: .destructive) {
+                        Task { await state.uninstall(app: app) }
+                    } label: {
+                        Image(systemName: "trash")
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.pink)
+                }
+            } else {
                 Button("打开") { state.openApp(app.id) }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                     .disabled(app.id == Bundle.main.bundleIdentifier)
             }
         }
-        .padding(.vertical, 4)
-        .contentShape(Rectangle())
+        .cardStyle()
     }
 }
