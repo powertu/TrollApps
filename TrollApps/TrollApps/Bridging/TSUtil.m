@@ -135,28 +135,11 @@ NSString *TATrollStoreHelperPath(void) {
         return isExecutable(helper) ? helper : nil;
     };
 
-    // 1. Exact upstream path: SBFApplication(applicationBundleIdentifier: "com.opa334.TrollStore")
-    //    Force SpringBoardFoundation to load even if dyld has not linked it lazily.
-    dlopen("/System/Library/PrivateFrameworks/SpringBoardFoundation.framework/SpringBoardFoundation", RTLD_NOW);
-    Class appClass = NSClassFromString(@"SBFApplication");
-    if (appClass) {
-        @try {
-            SBFApplication *app = [[appClass alloc] initWithApplicationBundleIdentifier:@"com.opa334.TrollStore"];
-            NSURL *bundleURL = app.bundleURL;
-            if (bundleURL) {
-                NSString *found = helperInBundle(bundleURL.path);
-                if (found) { return found; }
-            }
-        } @catch (NSException *exception) {
-            NSLog(@"[TrollApps] SBFApplication lookup failed: %@", exception);
-        }
-    }
-
-    // 2. Standard TrollStore installation location.
+    // 1. Standard TrollStore 2.x installation location. No private framework needed.
     NSString *standard = helperInBundle(@"/Applications/TrollStore.app");
     if (standard) { return standard; }
 
-    // 3. LaunchServices enumeration with strict bundle identifier match.
+    // 2. LaunchServices enumeration with strict bundle name match.
     for (NSURL *bundleURL in TAAllInstalledBundleURLs()) {
         NSString *path = bundleURL.path;
         NSString *name = path.lastPathComponent;
@@ -167,9 +150,42 @@ NSString *TATrollStoreHelperPath(void) {
         }
     }
 
-    // 4. Persistent helper installed by TrollStore 2.x (when present).
+    // 3. Persistent helper installed by TrollStore 2.x (when present).
     for (NSString *candidate in @[@"/usr/bin/trollstore", @"/usr/bin/trollstorehelper", @"/usr/local/bin/trollstore"]) {
         if (isExecutable(candidate)) { return candidate; }
+    }
+
+    // 4. Last resort: upstream SBFApplication(applicationBundleIdentifier:) lookup.
+    //    SpringBoardFoundation is a SpringBoard-only private framework. Loading it
+    //    at app launch (via LC_LOAD_DYLIB) destabilises UIKit/SwiftUI text input on
+    //    iOS 16, so it is dlopen'd lazily ONLY here, at install time, and only if
+    //    none of the public paths above located the helper.
+    void *handle = dlopen("/System/Library/PrivateFrameworks/SpringBoardFoundation.framework/SpringBoardFoundation", RTLD_NOW);
+    if (handle) {
+        Class appClass = NSClassFromString(@"SBFApplication");
+        if (appClass) {
+            @try {
+                SEL initSel = NSSelectorFromString(@"initWithApplicationBundleIdentifier:");
+                NSMethodSignature *sig = [appClass instanceMethodSignatureForSelector:initSel];
+                if (sig) {
+                    NSInvocation *inv = [NSInvocation invocationWithMethodSignature:sig];
+                    inv.selector = initSel;
+                    inv.target = [appClass alloc];
+                    NSString *bundleID = @"com.opa334.TrollStore";
+                    [inv setArgument:&bundleID atIndex:2];
+                    [inv invoke];
+                    id __unsafe_unretained app = nil;
+                    [inv getReturnValue:&app];
+                    id url = [app valueForKey:@"bundleURL"];
+                    if ([url isKindOfClass:[NSURL class]]) {
+                        NSString *found = helperInBundle([(NSURL *)url path]);
+                        if (found) { return found; }
+                    }
+                }
+            } @catch (NSException *exception) {
+                NSLog(@"[TrollApps] SBFApplication lookup failed: %@", exception);
+            }
+        }
     }
     return nil;
 }

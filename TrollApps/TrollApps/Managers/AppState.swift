@@ -84,7 +84,7 @@ final class AppState: ObservableObject {
     @Published var alert: AppAlert?
 
     var appVersion: String {
-        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "3.2.2"
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "3.2.3"
     }
 
     init() {

@@ -11,6 +11,11 @@ struct WhatsNewView: View {
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
+                    section("3.2.3 静默安装引入的闪退根因修复") {
+                        Label("移除启动时对 SpringBoardFoundation 私有框架的静态链接，避免其干扰 iOS 16 的文本输入与搜索界面", systemImage: "checkmark.shield")
+                        Label("保留 TrollStore entitlements 与静默安装链路：优先标准路径 /Applications/TrollStore.app，SBFApplication 降级为按需动态加载", systemImage: "bolt.fill")
+                        Label("编译产物继续统一为 .tipa 后缀", systemImage: "doc.zipper")
+                    }
                     section("3.2.2 闪退根因修复与 .tipa 输出") {
                         Label("移除列表与输入框共存的 iOS 16 崩溃路径，搜索与添加软件源改用无 List 布局", systemImage: "checkmark.shield")
                         Label("全应用统一单 Sheet 呈现，消除多弹窗叠加导致的 UIPresentationController 崩溃", systemImage: "checkmark.shield")

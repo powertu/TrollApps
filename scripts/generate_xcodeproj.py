@@ -66,7 +66,6 @@ def main():
         add(f"\t\t{uid('build', rel)} /* {Path(rel).name} in Sources */ = {{isa = PBXBuildFile; fileRef = {uid('ref', rel)} /* {Path(rel).name} */; }};")
     for rel in asset_folders:
         add(f"\t\t{uid('build', rel)} /* {rel} in Resources */ = {{isa = PBXBuildFile; fileRef = {uid('ref', rel)} /* {rel} */; }};")
-    add(f"\t\t{uid('build', 'SpringBoardFoundation.tbd')} /* SpringBoardFoundation.tbd in Frameworks */ = {{isa = PBXBuildFile; fileRef = {uid('ref', 'SpringBoardFoundation.tbd')} /* SpringBoardFoundation.tbd */; }};")
     add("/* End PBXBuildFile section */")
 
     # --- PBXFileReference -------------------------------------------------
@@ -79,7 +78,6 @@ def main():
     add(f"\t\t{uid('ref', 'Info.plist')} /* Info.plist */ = {{isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = \"<group>\"; }};")
     add(f"\t\t{uid('ref', 'entitlements')} /* TrollApps.entitlements */ = {{isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = TrollApps.entitlements; sourceTree = \"<group>\"; }};")
     add(f"\t\t{uid('ref', 'bridging')} /* TrollApps-Bridging-Header.h */ = {{isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = \"TrollApps-Bridging-Header.h\"; sourceTree = \"<group>\"; }};")
-    add(f"\t\t{uid('ref', 'SpringBoardFoundation.tbd')} /* SpringBoardFoundation.tbd */ = {{isa = PBXFileReference; lastKnownFileType = \"sourcecode.text-based-dylib-definition\"; name = SpringBoardFoundation.tbd; path = SpringBoardFoundation.tbd; sourceTree = \"<group>\"; }};")
     add(f"\t\t{uid('product')} /* {PRODUCT_NAME}.app */ = {{isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = {PRODUCT_NAME}.app; sourceTree = BUILT_PRODUCTS_DIR; }};")
     add("/* End PBXFileReference section */")
 
@@ -89,7 +87,6 @@ def main():
     add("\t\t\tisa = PBXFrameworksBuildPhase;")
     add("\t\t\tbuildActionMask = 2147483647;")
     add("\t\t\tfiles = (")
-    add(f"\t\t\t\t{uid('build', 'SpringBoardFoundation.tbd')} /* SpringBoardFoundation.tbd in Frameworks */,")
     add("\t\t\t);")
     add("\t\t\trunOnlyForDeploymentPostprocessing = 0;")
     add("\t\t};")
@@ -115,7 +112,7 @@ def main():
 
     # Build nested groups automatically from file paths.
     children_by_group = {"": []}
-    for rel in all_sources + asset_folders + ["Info.plist", "TrollApps.entitlements", "Bridging/TrollApps-Bridging-Header.h", "SpringBoardFoundation.tbd"]:
+    for rel in all_sources + asset_folders + ["Info.plist", "TrollApps.entitlements", "Bridging/TrollApps-Bridging-Header.h"]:
         parent = ""
         parts = rel.split("/")[:-1]
         for part in parts:
@@ -143,8 +140,6 @@ def main():
                     ref = uid("ref", "entitlements")
                 elif value == "Bridging/TrollApps-Bridging-Header.h":
                     ref = uid("ref", "bridging")
-                elif value == "SpringBoardFoundation.tbd":
-                    ref = uid("ref", "SpringBoardFoundation.tbd")
                 else:
                     ref = uid("ref", value)
                 add(f"\t\t\t\t{ref} /* {Path(value).name} */,")
@@ -253,10 +248,6 @@ def main():
         s.append("\t\t\t\tGCC_NO_COMMON_BLOCKS = YES;")
         s.append(f'\t\t\t\tINFOPLIST_FILE = {PRODUCT_NAME}/Info.plist;')
         s.append(f"\t\t\t\tIPHONEOS_DEPLOYMENT_TARGET = {DEPLOYMENT_TARGET};")
-        s.append("\t\t\t\tLIBRARY_SEARCH_PATHS = (")
-        s.append('\t\t\t\t\t"$(inherited)",')
-        s.append('\t\t\t\t\t"$(PROJECT_DIR)/TrollApps",')
-        s.append("\t\t\t\t);")
         s.append("\t\t\t\tLD_RUNPATH_SEARCH_PATHS = (")
         s.append('\t\t\t\t\t"$(inherited)",')
         s.append('\t\t\t\t\t"@executable_path/Frameworks",')

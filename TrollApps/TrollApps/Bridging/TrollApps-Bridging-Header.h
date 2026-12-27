@@ -17,14 +17,10 @@ NSArray<NSURL *> * _Nonnull TAAllInstalledBundleURLs(void);
 /// Resolves /.../TrollStore.app/trollstorehelper, or nil when TrollStore is absent.
 NSString * _Nullable TATrollStoreHelperPath(void);
 
-/// Private SpringBoardFoundation class used by upstream TrollApps to resolve
-/// TrollStore.app. Linked through SpringBoardFoundation.tbd.
-@interface SBFApplication : NSObject {
-    NSURL *_bundleURL;
-}
-@property (nonatomic, readonly) NSURL *bundleURL;
-- (id)initWithApplicationBundleIdentifier:(id)arg1;
-@end
+/// Private SpringBoardFoundation class is resolved dynamically at install time
+/// (NSClassFromString + dlopen). Do NOT declare it here: a compile-time
+/// Objective-C class reference makes dyld load SpringBoardFoundation.framework
+/// at app launch, which destabilises UIKit / SwiftUI text input on iOS 16.
 
 @interface UIImage (TAPrivateIcons)
 + (nullable UIImage *)ta_applicationIconImageForBundleIdentifier:(NSString *)bundleIdentifier

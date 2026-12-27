@@ -31,7 +31,6 @@
 		372D0121C6E6F485B51E132A /* WhatsNewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 12C36E7471C07A78FC9A3ADD /* WhatsNewView.swift */; };
 		69A24A02602308283FDAF792 /* TSUtil.m in Sources */ = {isa = PBXBuildFile; fileRef = 90B09346B8AD90115E5E4C5B /* TSUtil.m */; };
 		D0DF461FE20F63D6F0FE73F0 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 250F134C62D4DE9805C96B15 /* Assets.xcassets */; };
-		41A7AC78A4BC7D4CA835489C /* SpringBoardFoundation.tbd in Frameworks */ = {isa = PBXBuildFile; fileRef = 240172D1CD5AF92C2186B198 /* SpringBoardFoundation.tbd */; };
 /* End PBXBuildFile section */
 /* Begin PBXFileReference section */
 		765C451E4C406B64FDEC3E37 /* AppState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppState.swift"; sourceTree = "<group>"; };
@@ -62,7 +61,6 @@
 		17685F76386C76CB82EED733 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		8DE4F91C960E56EE8FD18DB6 /* TrollApps.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = TrollApps.entitlements; sourceTree = "<group>"; };
 		AE33ED6577A9E1792B922E90 /* TrollApps-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "TrollApps-Bridging-Header.h"; sourceTree = "<group>"; };
-		240172D1CD5AF92C2186B198 /* SpringBoardFoundation.tbd */ = {isa = PBXFileReference; lastKnownFileType = "sourcecode.text-based-dylib-definition"; name = SpringBoardFoundation.tbd; path = SpringBoardFoundation.tbd; sourceTree = "<group>"; };
 		38A007151ABE87CC01A5B6E9 /* TrollApps.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = TrollApps.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 /* Begin PBXFrameworksBuildPhase section */
@@ -70,7 +68,6 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				41A7AC78A4BC7D4CA835489C /* SpringBoardFoundation.tbd in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -96,7 +93,6 @@
 				250F134C62D4DE9805C96B15 /* Assets.xcassets */,
 				17685F76386C76CB82EED733 /* Info.plist */,
 				8DE4F91C960E56EE8FD18DB6 /* TrollApps.entitlements */,
-				240172D1CD5AF92C2186B198 /* SpringBoardFoundation.tbd */,
 			);
 			path = "TrollApps";
 			sourceTree = "<group>";
@@ -292,10 +288,6 @@
 				GCC_NO_COMMON_BLOCKS = YES;
 				INFOPLIST_FILE = TrollApps/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
-				LIBRARY_SEARCH_PATHS = (
-					"$(inherited)",
-					"$(PROJECT_DIR)/TrollApps",
-				);
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -344,10 +336,6 @@
 				GCC_NO_COMMON_BLOCKS = YES;
 				INFOPLIST_FILE = TrollApps/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
-				LIBRARY_SEARCH_PATHS = (
-					"$(inherited)",
-					"$(PROJECT_DIR)/TrollApps",
-				);
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",

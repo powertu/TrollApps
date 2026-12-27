@@ -40,6 +40,25 @@
 | 4 | `Dictionary(uniqueKeysWithValues:)` 遇到重复 key 直接 `fatalError`；`sourceURLs` 来自旧版 UserDefaults 可能含重复地址 | 刷新、已安装页渲染 | 改为带去重的安全构造；`AppState.init()` 与 `addSource()` 对源地址去重 |
 | 5 | `AppRow` 中 `NavigationLink` 依赖 `List` cell 复用与 `.buttonStyle(.plain)` | 搜索结果滚动/点击 | `NavigationLink` 改为 `LazyVStack` 卡片内布局，并限制截图数量为 6 张以降低 iOS 16 `AsyncImage` 内存压力 |
 
+## 3.2.3 定位到 3.2 静默安装引入的真正根因
+
+3.2.2 已移除全部 `List`/`Form`/`.searchable`/`safeAreaInset`，闪退仍存在，说明崩溃并不来自 SwiftUI 列表 diff。对照「3.2 静默安装成功后开始闪退」，3.2 唯一在**应用整个生命周期持续生效**的改动是新增 `SpringBoardFoundation.tbd` 静态链接：
+
+- 实测已编译 Mach-O 的 `LC_LOAD_DYLIB` 首项即 `/System/Library/PrivateFrameworks/SpringBoardFoundation.framework/SpringBoardFoundation` —— 每次启动就加载 SpringBoard 专属私有框架。
+- 该框架带有 SpringBoard 环境假设的初始化逻辑，加载到普通 UIKit 进程后会干扰 iOS 16 的文本输入 / 键盘 / 搜索子系统；上游原仓库同样静态链接它，因此上游在 iOS 16 上也有「部分界面闪退」。
+- 3.2 的 entitlements 与上游 `entitlements.plist` 逐项一致，是静默安装的必要条件，保持不变。
+
+修复：
+1. 从 Xcode 工程移除 `SpringBoardFoundation.tbd` 的 `Frameworks` 链接与 `LIBRARY_SEARCH_PATHS`，桥接头文件删除 `@interface SBFApplication`，消除 `LC_LOAD_DYLIB`。
+2. `TATrollStoreHelperPath()` 改为优先 `/Applications/TrollStore.app/trollstorehelper` → LaunchServices 枚举 → 持久化 helper；仅当全部未命中时才 `dlopen` SpringBoardFoundation 并用 `NSInvocation` 动态调用 `initWithApplicationBundleIdentifier:`，保证静默安装不受影响且常规启动绝不加载该私有框架。
+
+## 如何找到对应崩溃日志（关键字）
+
+1. 设备「设置 → 隐私与安全性 → 分析与改进 → 分析数据」。
+2. 只取文件名以 **`TrollApps-`** 开头、以 **`.ips`** 结尾的条目（例如 `TrollApps-2026-12-27_103000.ips`）；忽略 `JetsamEvent-`（内存不足）、`Symptom-`、`Analytics-`、`SysDiagnose` 等。
+3. 打开后重点看 `Exception Type`、`Exception Subtype`、`Termination Reason`、`Triggered by Thread` 与 `Thread 0 Crashed` 前 30 行。
+4. 检索关键字：`SpringBoardFoundation`、`SBFApplication`、`dlopen`、`TASpawnRoot`、`posix_spawn`、`TAAllInstalledBundleURLs`、`_applicationIconImageForBundleIdentifier`、`NSInternalInconsistencyException`、`EXC_BAD_ACCESS`、`SIGABRT`、`CODESIGNING`、`SwiftUI`、`UICollectionView`、`UIKeyboard`、`UIPresentationController`。
+
 ## 兼容性说明
 
 - 最低部署版本：`iOS 16.0`（原生 `NavigationStack`、`AsyncImage`、`presentationDetents` 所需）。
