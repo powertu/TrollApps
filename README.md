@@ -12,6 +12,7 @@
 - **最低系统版本标签**：列表、详情与更新候选显示 `iOS xx+` 徽章，当前系统不满足时橙色提示。
 - **历史版本可选**：应用详情聚合同一 Bundle ID 的全部历史版本（含来源软件源），支持选择并降级安装。
 - GitHub Actions 自动编译并注入 TrollStore entitlements（无需 Apple 证书或描述文件）。
+- 默认订阅源：`https://raw.githubusercontent.com/bebound/AltGallery/master/all-apps.json` 与 `https://kb01111.github.io/Sideload-Sources/source.json`（旧版默认源会自动迁移，自定义源不受影响）。
 
 ## 构建（无需 Mac、无需签名证书）
 

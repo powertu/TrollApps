@@ -15,9 +15,18 @@
 | 9 | `AlertManager.swift:37,54`、`SettingsView.swift:103` `UIApplication.shared.windows.first` | iPadOS 17 多窗口场景下取到错误 window 或 nil | `InstalledAppsService.keyWindow()` 通过 `connectedScenes` 获取当前场景 keyWindow |
 | 10 | `SettingsView.swift:104-107` `while true { window.snapshotView(...) }` 主线程死循环模拟 Respring | iOS 16 看门狗超时强杀、界面假死 | 移除该危险操作；提供安全的缓存/源重置功能 |
 | 11 | `ChangelogManager.swift:79,92`、`SettingsView.swift:191,266` 等 `as! String` 与 `URL(string: ...)!` | 缺少版本字段或 URL 异常时崩溃 | 全部改为 `??` 默认值与 `if let` |
-| 12 | 链接 `SpringBoardFoundation.tbd` 并声明 `SBFApplication`，但仓库未包含该 `.tbd` | 部分环境链接/运行失败 | 不再链接任何私有 framework；通过 `LSApplicationWorkspace` 运行时定位 TrollStore 与 `trollstorehelper` |
-| 13 | `RepoManager.swift:44-57` `apps: [Application]`、`iconURL: String` 非可选；单个字段异常导致整个源解析失败 | iOS 16：第三方源 JSON 版本不一导致源列表空白 | `Codable` 自定义容错解码，兼容 `screenshots`/`screenshotURLs`、`size` 字符串或数字，缺省字段使用安全默认值 |
-| 14 | `DownloadManager.swift:44` `totalBytesExpectedToWrite` 为 0 时除零产生 `NaN` 进度 | 服务器未返回 Content-Length 时进度条异常 | 先校验 `> 0`，并钳制到 `0...1` |
+| 12 | `RepoManager.swift:44-57` `apps: [Application]`、`iconURL: String` 非可选；单个字段异常导致整个源解析失败 | iOS 16：第三方源 JSON 版本不一导致源列表空白 | `Codable` 自定义容错解码，兼容 `screenshots`/`screenshotURLs`、`size` 字符串或数字，缺省字段使用安全默认值 |
+| 13 | `DownloadManager.swift:44` `totalBytesExpectedToWrite` 为 0 时除零产生 `NaN` 进度 | 服务器未返回 Content-Length 时进度条异常 | 先校验 `> 0`，并钳制到 `0...1` |
+
+## 3.2.1 新增崩溃修复（多订阅源 / 搜索 / 添加源）
+
+| # | 根因 | 触发系统与表现 | 修复 |
+|---|---|---|---|
+| 1 | `RepoApp.id` 原为 `bundleIdentifier ?? name`，多个订阅源包含相同 Bundle ID 时 `ForEach` 出现重复 ID | iOS 16 / iPadOS 17：点击搜索、列表 diff 重算时 `NSInternalInconsistencyException` 闪退 | `RepoApp` 增加 `stableID`（由 `SourceService` 按 `源URL#索引` 分配），`id` 与 `Hashable` 均基于唯一 `stableID`；`SourceEntry`/`BrokenSource` 改用稳定 URL id；`FeaturedView` 分组按 offset 唯一标识；截图 URL 解码时去重 |
+| 2 | `AppRow` 在 `ZStack` 中嵌入 `.opacity(0)` 的 `NavigationLink(value:) { EmptyView() }` | iOS 16：搜索列表重建时隐藏 NavigationLink 引发 SwiftUI 布局崩溃 | 改为 `NavigationLink` 与 `ActionButton` 兄弟布局，移除隐藏 EmptyView 链接 |
+| 3 | `.searchable` + `NavigationStack` + 动态 `List` | iOS 16：点击搜索框弹出 `UISearchController` 时崩溃 | `BrowseView` 与 `SourceDetailView` 改用 `safeAreaInset(edge: .top)` 原生搜索栏，彻底避开系统搜索控制器 |
+| 4 | `AddSourceView` 在 `Task` 中非主线程修改 `@State` 并调用 `dismiss()`；`Form` + `TextField` 嵌在外层 `NavigationStack` 的 `.sheet` 中 | iOS 16：输入/提交订阅源时主线程检查失败或 sheet 布局崩溃 | 改为自带 `NavigationStack` 的 `List`，`@MainActor` 提交方法 + `Task { @MainActor in }`，键盘/输入使用最小 modifier 组合 |
+| 5 | `SourcesView` 编辑模式下 `List(selection:)` 与 `.swipeActions` 同时存在 | iOS 16：编辑模式切换时列表崩溃 | `sourceRow` 按 `editMode` 分支，仅非编辑模式附加 `.swipeActions` |
 
 ## 兼容性说明
 
