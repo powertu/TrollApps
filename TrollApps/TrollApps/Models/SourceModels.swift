@@ -162,7 +162,19 @@ struct AppVersion: Codable, Identifiable, Hashable {
 // MARK: - Application
 
 struct RepoApp: Codable, Identifiable, Hashable {
-    var id: String { bundleIdentifier ?? name }
+    /// Stable, globally unique identifier assigned by SourceService from the
+    /// source URL and the app's index. Multiple subscribed repos commonly ship
+    /// the same bundleIdentifier; without this, SwiftUI List/ForEach crashes on
+    /// duplicate IDs when search recomputes the filtered array.
+    var stableID: String = ""
+    var sourceURL: String = ""
+
+    var id: String {
+        stableID.isEmpty ? "\(bundleIdentifier ?? name)|\(name)|\(downloadURL ?? "")" : stableID
+    }
+
+    static func == (lhs: RepoApp, rhs: RepoApp) -> Bool { lhs.id == rhs.id }
+    func hash(into hasher: inout Hasher) { hasher.combine(id) }
 
     var name: String
     var subtitle: String?
@@ -205,7 +217,9 @@ struct RepoApp: Codable, Identifiable, Hashable {
         iconURL = try c.decodeIfPresent(String.self, forKey: .iconURL) ?? ""
         let modern = try c.decodeIfPresent([String].self, forKey: .screenshotURLs) ?? []
         let legacy = try c.decodeIfPresent([String].self, forKey: .screenshots) ?? []
-        screenshotURLs = modern.isEmpty ? legacy : modern
+        let allScreenshots = modern.isEmpty ? legacy : modern
+        var seenShots = Set<String>()
+        screenshotURLs = allScreenshots.filter { seenShots.insert($0).inserted }
         versions = try c.decodeIfPresent([AppVersion].self, forKey: .versions) ?? []
     }
 
@@ -334,14 +348,14 @@ struct Repo: Codable, Identifiable, Hashable {
 }
 
 struct SourceEntry: Identifiable, Hashable {
-    let id = UUID()
+    var id: String { url }
     var url: String
     var repo: Repo
     var lastUpdated: Date = Date()
 }
 
 struct BrokenSource: Identifiable, Hashable {
-    let id = UUID()
+    var id: String { url }
     var url: String
     var reason: String = ""
 }

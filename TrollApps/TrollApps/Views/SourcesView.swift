@@ -6,8 +6,8 @@ import SwiftUI
 
 struct SourcesView: View {
     @EnvironmentObject var state: AppState
-    @State private var selection = Set<UUID>()
-    @State private var brokenSelection = Set<UUID>()
+    @State private var selection = Set<String>()
+    @State private var brokenSelection = Set<String>()
     @State private var editMode: EditMode = .inactive
     @State private var showAddSource = false
     @State private var showBroken = false
@@ -87,9 +87,7 @@ struct SourcesView: View {
                 SourceDetailView(entry: entry)
             }
             .sheet(isPresented: $showAddSource) {
-                NavigationStack {
-                    AddSourceView()
-                }
+                AddSourceView()
             }
         }
     }
@@ -97,42 +95,54 @@ struct SourcesView: View {
     private var sourceList: some View {
         List(selection: $selection) {
             ForEach(sortedSources) { entry in
-                HStack(spacing: 10) {
-                    RemoteImage(urlString: entry.repo.iconURL,
-                                size: state.compactSources ? 36 : 48,
-                                cornerRadius: 22)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(entry.repo.name ?? "未命名软件源")
-                            .font(.body.weight(.medium))
-                        if !state.compactSources {
-                            Text(entry.url)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(2)
-                        }
-                    }
-                    Spacer()
-                    Text("\(entry.repo.apps.count)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .contentShape(Rectangle())
-                .contextMenu {
-                    Button("复制软件源地址") { UIPasteboard.general.string = entry.url }
-                    Button("复制分享码") { UIPasteboard.general.string = SourceService.encodeSources([entry.url]) }
-                    Button("删除", role: .destructive) { state.removeSources(ids: [entry.id]) }
-                }
-                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                    Button(role: .destructive) {
-                        state.removeSources(ids: [entry.id])
-                    } label: {
-                        Label("删除", systemImage: "trash")
-                    }
-                }
+                sourceRow(entry)
             }
         }
         .listStyle(.insetGrouped)
         .onDisappear { selection.removeAll() }
+    }
+
+    @ViewBuilder
+    private func sourceRow(_ entry: SourceEntry) -> some View {
+        let row = HStack(spacing: 10) {
+            RemoteImage(urlString: entry.repo.iconURL,
+                        size: state.compactSources ? 36 : 48,
+                        cornerRadius: 22)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(entry.repo.name ?? "未命名软件源")
+                    .font(.body.weight(.medium))
+                if !state.compactSources {
+                    Text(entry.url)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+            }
+            Spacer()
+            Text("\(entry.repo.apps.count)")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .contentShape(Rectangle())
+        .contextMenu {
+            Button("复制软件源地址") { UIPasteboard.general.string = entry.url }
+            Button("复制分享码") { UIPasteboard.general.string = SourceService.encodeSources([entry.url]) }
+            Button("删除", role: .destructive) { state.removeSources(ids: [entry.id]) }
+        }
+
+        // Swipe actions are disabled while EditMode is active to avoid the
+        // iOS 16 List(selection:) + swipeActions conflict.
+        if editMode == .inactive {
+            row.swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                Button(role: .destructive) {
+                    state.removeSources(ids: [entry.id])
+                } label: {
+                    Label("删除", systemImage: "trash")
+                }
+            }
+        } else {
+            row
+        }
     }
 
     private var brokenList: some View {

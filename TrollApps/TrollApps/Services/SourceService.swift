@@ -319,9 +319,13 @@ enum SourceService {
 
         var repo = try JSONDecoder().decode(Repo.self, from: data)
         // Materialize top-level fields into `versions` so `versionIndex` always matches.
-        repo.apps = repo.apps.map { app in
+        // Assign a unique stableID per app so multiple sources containing the same
+        // bundleIdentifier never produce duplicate SwiftUI List identifiers.
+        repo.apps = repo.apps.enumerated().map { index, app in
             var copy = app
             copy.versions = app.availableVersions
+            copy.sourceURL = normalized
+            copy.stableID = "\(normalized)#\(index)"
             return copy
         }
         repo.apps = await resolveVersions(in: repo.apps, preferTIPA: preferTIPA)

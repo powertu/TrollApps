@@ -28,11 +28,11 @@ struct FeaturedView: View {
                     )
                 } else {
                     List {
-                        ForEach(sections, id: \.0) { title, apps in
+                        ForEach(Array(sections.enumerated()), id: \.offset) { _, entry in
+                            let (title, apps) = entry
                             Section(header: Text(title)) {
                                 ForEach(apps) { app in
                                     AppRow(app: app)
-                                        .listRowInsets(EdgeInsets())
                                 }
                             }
                         }

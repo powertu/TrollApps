@@ -19,6 +19,11 @@ struct AppAlert: Identifiable, Equatable {
 final class AppState: ObservableObject {
 
     static let defaultSources: [String] = [
+        "https://raw.githubusercontent.com/bebound/AltGallery/master/all-apps.json",
+        "https://kb01111.github.io/Sideload-Sources/source.json"
+    ]
+
+    private static let legacyDefaultSources: Set<String> = [
         "https://raw.githubusercontent.com/TheResonanceTeam/.default-sources/main/haxi0_2.0.json",
         "https://raw.githubusercontent.com/TheResonanceTeam/.default-sources/main/BonnieRepo_2.0.json",
         "https://raw.githubusercontent.com/TheResonanceTeam/.default-sources/main/ResonanceTeamRepo.json"
@@ -62,13 +67,14 @@ final class AppState: ObservableObject {
     @Published var showWhatsNew = false
 
     var appVersion: String {
-        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "3.2"
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "3.2.1"
     }
 
     init() {
         let defaults = UserDefaults.standard
-        if let saved = defaults.array(forKey: "repos") as? [String] {
-            sourceURLs = saved
+        if let saved = defaults.array(forKey: "repos") as? [String], !saved.isEmpty {
+            // Migrate users who never customized the old default sources.
+            sourceURLs = Set(saved) == Self.legacyDefaultSources ? Self.defaultSources : saved
         } else {
             sourceURLs = Self.defaultSources
         }
@@ -282,15 +288,13 @@ final class AppState: ObservableObject {
         return added > 0
     }
 
-    func removeSources(ids: Set<UUID>) {
-        let removedURLs = sources.filter { ids.contains($0.id) }.map { $0.url }
-        sourceURLs.removeAll { removedURLs.contains($0) }
+    func removeSources(ids: Set<String>) {
+        sourceURLs.removeAll { ids.contains($0) }
         sources.removeAll { ids.contains($0.id) }
     }
 
-    func removeBrokenSources(ids: Set<UUID>) {
-        let removedURLs = brokenSources.filter { ids.contains($0.id) }.map { $0.url }
-        sourceURLs.removeAll { removedURLs.contains($0) }
+    func removeBrokenSources(ids: Set<String>) {
+        sourceURLs.removeAll { ids.contains($0) }
         brokenSources.removeAll { ids.contains($0.id) }
     }
 

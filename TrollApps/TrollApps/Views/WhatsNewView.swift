@@ -11,6 +11,11 @@ struct WhatsNewView: View {
     var body: some View {
         NavigationStack {
             List {
+                Section("3.2.1 崩溃修复与默认源") {
+                    Label("修复多订阅源重复 Bundle ID 导致的搜索/列表闪退", systemImage: "checkmark.shield")
+                    Label("修复添加软件源输入界面在 iOS 16 上的闪退", systemImage: "checkmark.shield")
+                    Label("默认订阅源更新为 AltGallery 与 Sideload-Sources", systemImage: "shippingbox")
+                }
                 Section("3.2 静默安装对齐修复") {
                     Label("构建时注入 TrollStore entitlements（无需 Apple 证书），root persona 提权才能生效", systemImage: "key.fill")
                     Label("按上游方式经 SpringBoardFoundation 的 SBFApplication 定位 trollstorehelper", systemImage: "location.circle")
