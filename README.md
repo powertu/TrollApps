@@ -7,8 +7,8 @@
 - 软件源管理：添加/删除/导出/刷新，兼容 `trollapps://add?url=` 与 `repo[Base64]` 分享码，支持异常源单独管理。
 - 应用浏览：精选、软件源详情、全文搜索、应用详情与历史版本选择。
 - **队列静默安装**：通过 TrollStore root helper（`spawnRoot` + `trollstorehelper install`）逐项静默下载安装，不跳转 TrollStore；支持卸载与进度/失败提示。
-- **.tipa 优先**：软件源刷新时全量探测 `.tipa`（不限制版本数量），入队前再解析一次，多订阅源一致生效；缺失时回退 `.ipa`，下载阶段再次兜底。
-- **已安装应用批量更新**：一键更新全部过期应用，或进入选择模式勾选指定应用；带更新角标与版本比较。
+- **.tipa 优先**：兼容显式 tipa 字段、GitHub Release 同名 `.tipa` 资源与文件名变体探测；两阶段刷新（先显示源内容，再后台探测），入队时并行后台升级，缺失时回退 `.ipa`，下载阶段再次兜底。
+- **已安装应用（App Store 风格）**：可更新应用置顶显示并提供「全部更新」，其余已安装应用按名称分组；支持检查更新、批量更新与选择模式。
 - **最低系统版本标签**：列表、详情与更新候选显示 `iOS xx+` 徽章，当前系统不满足时橙色提示。
 - **历史版本可选**：应用详情聚合同一 Bundle ID 的全部历史版本（含来源软件源），支持选择并降级安装。
 - GitHub Actions 自动编译并注入 TrollStore entitlements（无需 Apple 证书或描述文件）。
@@ -45,7 +45,7 @@ TrollApps/
     Managers/AppState.swift     # @MainActor 全局状态
     Views/                      # 原生 SwiftUI 页面与组件
     Bridging/                   # spawnRoot 与 LaunchServices 安全桥接
-    SpringBoardFoundation.tbd   # SBFApplication 链接存根（对齐上游）
+    SpringBoardFoundation.tbd   # SBFApplication 按需动态加载存根（不参与启动链接）
     TrollApps.entitlements      # TrollStore 权限（由 ldid 伪签名嵌入）
 .github/workflows/build.yml     # 免 Apple 证书 IPA 自动构建
 scripts/generate_xcodeproj.py   # 重新生成 pbxproj 的脚本

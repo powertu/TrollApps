@@ -11,6 +11,12 @@ struct WhatsNewView: View {
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
+                    section("3.3.0 界面与队列流畅性优化") {
+                        Label("已安装页面改为 App Store 风格，可更新应用置顶显示并提供「全部更新」", systemImage: "app.badge.checkmark")
+                        Label("点击获取/更新立即入队并打开队列，TIPA 探测改为后台并行升级，不再等待网络", systemImage: "bolt.fill")
+                        Label("队列新增阶段动画、整体进度条与进度节流，安装状态更清晰", systemImage: "arrow.triangle.2.circlepath")
+                        Label("增强 TIPA 优先：兼容更多源字段、GitHub Release 同名资源探测与断网容错", systemImage: "doc.zipper")
+                    }
                     section("3.2.4 输入订阅源 / 搜索闪退最终修复") {
                         Label("补回 TrollStore 官方所需的 GPU / IOSurface IOKit 例外权限，修复键盘候选栏渲染时 CoreImage 空指针崩溃", systemImage: "checkmark.shield")
                         Label("保留全部静默安装 entitlements 与 .tipa 输出格式", systemImage: "bolt.fill")

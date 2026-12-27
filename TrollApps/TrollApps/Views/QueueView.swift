@@ -1,12 +1,33 @@
 //
 //  QueueView.swift
-//  Native sheet content; ScrollView + LazyVStack instead of List/swipeActions.
+//  Native sheet content with animated per-item phases and smooth progress.
+//  ScrollView + LazyVStack instead of List/swipeActions for iOS 16 safety.
 //
 
 import SwiftUI
 
 struct QueueView: View {
     @EnvironmentObject var state: AppState
+
+    private var finishedCount: Int {
+        state.queue.filter { $0.phase == .finished }.count
+    }
+
+    private var activeIndex: Int? {
+        state.queue.firstIndex { $0.phase == .downloading || $0.phase == .installing }
+    }
+
+    private var overallProgress: Double {
+        guard !state.queue.isEmpty else { return 0 }
+        let sum = state.queue.reduce(0.0) { total, item in
+            switch item.phase {
+            case .finished: return total + 1
+            case .downloading: return total + min(1, item.progress / 100)
+            default: return total
+            }
+        }
+        return sum / Double(state.queue.count)
+    }
 
     var body: some View {
         NavigationStack {
@@ -21,9 +42,11 @@ struct QueueView: View {
                         LazyVStack(spacing: 10) {
                             ForEach(state.queue) { item in
                                 queueRow(item)
+                                    .transition(.move(edge: .bottom).combined(with: .opacity))
                             }
                         }
                         .padding(12)
+                        .animation(.easeInOut(duration: 0.22), value: state.queue.map(\.id))
                     }
                     .background(Color(.systemGroupedBackground))
                 }
@@ -36,73 +59,97 @@ struct QueueView: View {
                         .disabled(state.isProcessingQueue)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    if !state.isProcessingQueue && !state.queue.isEmpty {
-                        Button("清空") { state.clearQueue() }
+                    HStack(spacing: 14) {
+                        if finishedCount > 0 && !state.isProcessingQueue {
+                            Button("清除已完成") { state.clearFinishedQueueItems() }
+                        }
+                        if !state.isProcessingQueue && !state.queue.isEmpty {
+                            Button("清空") { state.clearQueue() }
+                        }
                     }
                 }
             }
             .safeAreaInset(edge: .bottom) {
-                VStack(spacing: 8) {
-                    if state.isProcessingQueue {
-                        HStack {
-                            ProgressView()
-                            Text("正在静默下载并安装，不会跳转 TrollStore…")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    } else if !state.queue.isEmpty {
-                        Button("开始静默安装 (\(state.queue.count))") {
-                            Task { await state.processQueue() }
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.large)
-                        .frame(maxWidth: .infinity)
-                    }
-                }
-                .padding()
-                .background(.bar)
+                bottomBar
             }
         }
     }
 
+    private var bottomBar: some View {
+        VStack(spacing: 10) {
+            if state.isProcessingQueue {
+                VStack(spacing: 6) {
+                    HStack {
+                        if let idx = activeIndex {
+                            Text("正在安装 \(idx + 1)/\(state.queue.count) · \(state.queue[idx].name)")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                        } else {
+                            Text("正在整理队列…")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Text("\(Int(overallProgress * 100))%")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    }
+                    ProgressView(value: overallProgress)
+                        .progressViewStyle(.linear)
+                        .animation(.easeOut(duration: 0.2), value: overallProgress)
+                    Text("静默安装中，不会跳转 TrollStore")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            } else if !state.queue.isEmpty {
+                Button {
+                    Task { await state.processQueue() }
+                } label: {
+                    Text(finishedCount == state.queue.count
+                         ? "重新处理队列 (\(state.queue.count))"
+                         : "开始静默安装 (\(state.queue.count))")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .background(.bar)
+    }
+
     @ViewBuilder
     private func queueRow(_ item: QueueItem) -> some View {
-        HStack(spacing: 10) {
-            RemoteImage(urlString: item.iconURL, size: 42)
-            VStack(alignment: .leading, spacing: 4) {
+        HStack(spacing: 12) {
+            RemoteImage(urlString: item.iconURL, size: 46)
+
+            VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 6) {
                     Text(item.name)
                         .font(.body.weight(.medium))
+                        .lineLimit(1)
                     if let format = item.format {
                         Text(format.displayName)
                             .font(.caption2.weight(.bold))
                             .foregroundStyle(format == .tipa ? Color.pink : Color.blue)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(
+                                (format == .tipa ? Color.pink : Color.blue).opacity(0.12),
+                                in: Capsule()
+                            )
                     }
                 }
-                if let error = item.errorMessage {
-                    Text(error)
-                        .font(.caption)
-                        .foregroundStyle(.pink)
-                } else if item.action == .finished {
-                    Text("已完成")
-                        .font(.caption)
-                        .foregroundStyle(.green)
-                } else if state.isProcessingQueue {
-                    if item.progress > 0 {
-                        ProgressView(value: min(100, max(0, item.progress)), total: 100)
-                            .progressViewStyle(.linear)
-                    } else {
-                        Text("等待处理…")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                } else {
-                    Text("等待确认")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
+                phaseView(item)
             }
-            Spacer()
+
+            Spacer(minLength: 4)
+
             if !state.isProcessingQueue {
                 Button(role: .destructive) {
                     state.removeQueueItem(item.id)
@@ -113,6 +160,69 @@ struct QueueView: View {
                 .foregroundStyle(.pink)
             }
         }
+        .padding(.vertical, 4)
         .cardStyle()
+    }
+
+    @ViewBuilder
+    private func phaseView(_ item: QueueItem) -> some View {
+        switch item.phase {
+        case .waiting:
+            Text("等待确认")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        case .resolving:
+            HStack(spacing: 6) {
+                ProgressView()
+                    .controlSize(.small)
+                Text("正在检测 TIPA…")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        case .downloading:
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text("正在下载")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text("\(Int(min(100, max(0, item.progress))))%")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
+                ProgressView(value: min(100, max(0, item.progress)), total: 100)
+                    .progressViewStyle(.linear)
+                    .animation(.easeOut(duration: 0.15), value: item.progress)
+            }
+        case .installing:
+            HStack(spacing: 6) {
+                ProgressView()
+                    .controlSize(.small)
+                Text("正在静默安装…")
+                    .font(.caption)
+                    .foregroundStyle(.blue)
+            }
+        case .finished:
+            HStack(spacing: 5) {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+                    .font(.caption)
+                Text("已完成")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.green)
+            }
+            .transition(.scale.combined(with: .opacity))
+        case .failed:
+            HStack(spacing: 5) {
+                Image(systemName: "exclamationmark.circle.fill")
+                    .foregroundStyle(.pink)
+                    .font(.caption)
+                Text(item.errorMessage ?? "安装失败")
+                    .font(.caption)
+                    .foregroundStyle(.pink)
+                    .lineLimit(2)
+            }
+        }
     }
 }

@@ -72,10 +72,21 @@ private final class DownloadDelegate: NSObject, URLSessionDownloadDelegate {
     var completion: ((Result<URL, Error>) -> Void)?
     weak var task: URLSessionDownloadTask?
     private var hasCompleted = false
+    private var lastEmit = Date.distantPast
+    private var lastPercent = -1.0
 
     init(destination: URL, onProgress: @escaping (Double) -> Void) {
         self.destination = destination
         self.onProgress = onProgress
+    }
+
+    private func emitProgress(_ fraction: Double, force: Bool = false) {
+        let percent = min(100, max(0, fraction * 100))
+        let now = Date()
+        guard force || percent >= 100 || (percent - lastPercent >= 1 && now.timeIntervalSince(lastEmit) >= 0.08) else { return }
+        lastPercent = percent
+        lastEmit = now
+        onProgress(fraction)
     }
 
     private func finish(_ result: Result<URL, Error>) {
@@ -101,7 +112,7 @@ private final class DownloadDelegate: NSObject, URLSessionDownloadDelegate {
                 try FileManager.default.removeItem(at: destination)
             }
             try FileManager.default.moveItem(at: location, to: destination)
-            onProgress(1)
+            emitProgress(1, force: true)
             finish(.success(destination))
         } catch {
             finish(.failure(error))
@@ -115,7 +126,7 @@ private final class DownloadDelegate: NSObject, URLSessionDownloadDelegate {
                     totalBytesExpectedToWrite: Int64) {
         guard totalBytesExpectedToWrite > 0 else { return }
         let fraction = min(1.0, max(0.0, Double(totalBytesWritten) / Double(totalBytesExpectedToWrite)))
-        onProgress(fraction)
+        emitProgress(fraction)
     }
 
     func urlSession(_ session: URLSession,

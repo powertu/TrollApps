@@ -78,13 +78,18 @@ final class AppState: ObservableObject {
     @Published var installedApps: [InstalledApp] = []
     @Published var queue: [QueueItem] = []
     @Published var isRefreshing = false
+    @Published var isResolvingPackages = false
     @Published var isProcessingQueue = false
     @Published var activeSheet: AppSheet?
     @Published var lastRefresh: Date?
     @Published var alert: AppAlert?
 
+    /// Background .tipa upgrade tasks keyed by queue item ID. They start as
+    /// soon as an item is optimistically added so the UI never waits on probes.
+    private var upgradeTasks: [UUID: Task<Void, Never>] = [:]
+
     var appVersion: String {
-        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "3.2.4"
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "3.3.0"
     }
 
     init() {
@@ -111,11 +116,22 @@ final class AppState: ObservableObject {
         sources.flatMap { $0.repo.apps }
     }
 
+    var updateCandidatesByBundleID: [String: UpdateCandidate] {
+        Dictionary(updateCandidates.map { ($0.bundleIdentifier, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
     var updateCandidates: [UpdateCandidate] {
         let installed = installedApps.filter { $0.isTrollStore }
+        var byBundleID: [String: RepoApp] = [:]
+        for entry in sources {
+            for app in entry.repo.apps {
+                guard let id = app.bundleIdentifier, !id.isEmpty else { continue }
+                if byBundleID[id] == nil { byBundleID[id] = app }
+            }
+        }
         var result: [UpdateCandidate] = []
         for app in installed {
-            guard let match = allApps.first(where: { $0.bundleIdentifier == app.id }),
+            guard let match = byBundleID[app.id],
                   let version = match.latestVersion,
                   !version.version.isEmpty,
                   VersionCompare.isNewer(version.version, than: app.version),
@@ -218,53 +234,43 @@ final class AppState: ObservableObject {
 
     // MARK: - Source operations
 
+    /// Two-phase refresh: publish source JSON immediately, then probe package
+    /// URLs (.tipa first) in the background so the interface stays responsive.
     func refresh() async {
         guard !isRefreshing else { return }
         isRefreshing = true
         defer { isRefreshing = false }
 
-        var fetched: [SourceEntry] = []
-        var broken: [BrokenSource] = []
-
         let urls = sourceURLs
-        let preferTIPA = self.preferTIPA
-        let group = await withTaskGroup(of: (String, Result<Repo, Error>).self) { group -> [(String, Result<Repo, Error>)] in
+        let results = await withTaskGroup(of: (String, Result<Repo, Error>).self) { group -> [(String, Result<Repo, Error>)] in
             var iterator = urls.makeIterator()
             for _ in 0..<min(6, urls.count) {
                 guard let url = iterator.next() else { break }
                 group.addTask {
-                    do {
-                        let repo = try await SourceService.fetchSource(url: url, preferTIPA: preferTIPA)
-                        return (url, .success(repo))
-                    } catch {
-                        return (url, .failure(error))
-                    }
+                    do { return (url, .success(try await SourceService.fetchSourceRaw(url: url))) }
+                    catch { return (url, .failure(error)) }
                 }
             }
-            var results: [(String, Result<Repo, Error>)] = []
+            var collected: [(String, Result<Repo, Error>)] = []
             for await result in group {
-                results.append(result)
+                collected.append(result)
                 if let next = iterator.next() {
                     let url = next
                     group.addTask {
-                        do {
-                            let repo = try await SourceService.fetchSource(url: url, preferTIPA: preferTIPA)
-                            return (url, .success(repo))
-                        } catch {
-                            return (url, .failure(error))
-                        }
+                        do { return (url, .success(try await SourceService.fetchSourceRaw(url: url))) }
+                        catch { return (url, .failure(error)) }
                     }
                 }
             }
-            return results
+            return collected
         }
 
-        for (url, result) in group {
+        var fetched: [SourceEntry] = []
+        var broken: [BrokenSource] = []
+        for (url, result) in results {
             switch result {
-            case .success(let repo):
-                fetched.append(SourceEntry(url: url, repo: repo))
-            case .failure(let error):
-                broken.append(BrokenSource(url: url, reason: error.localizedDescription))
+            case .success(let repo): fetched.append(SourceEntry(url: url, repo: repo))
+            case .failure(let error): broken.append(BrokenSource(url: url, reason: error.localizedDescription))
             }
         }
 
@@ -277,6 +283,37 @@ final class AppState: ObservableObject {
         brokenSources = broken
         installedApps = InstalledAppsService.installedApps()
         lastRefresh = Date()
+
+        // Phase 2: resolve package formats with bounded concurrency and update
+        // each source as soon as its probes finish.
+        let preferTIPA = self.preferTIPA
+        let pending = sources
+        guard !pending.isEmpty else { return }
+        isResolvingPackages = true
+        defer { isResolvingPackages = false }
+
+        await withTaskGroup(of: (String, Repo).self) { group in
+            var iterator = pending.makeIterator()
+            for _ in 0..<min(3, pending.count) {
+                guard let entry = iterator.next() else { break }
+                group.addTask {
+                    let resolved = await SourceService.resolveRepoPackages(entry.repo, preferTIPA: preferTIPA)
+                    return (entry.url, resolved)
+                }
+            }
+            for await (url, repo) in group {
+                if let idx = self.sources.firstIndex(where: { $0.url == url }) {
+                    self.sources[idx].repo = repo
+                }
+                if let next = iterator.next() {
+                    let entry = next
+                    group.addTask {
+                        let resolved = await SourceService.resolveRepoPackages(entry.repo, preferTIPA: preferTIPA)
+                        return (entry.url, resolved)
+                    }
+                }
+            }
+        }
     }
 
     func addSource(_ raw: String) async -> Bool {
@@ -295,10 +332,17 @@ final class AppState: ObservableObject {
         var added = 0
         for url in urls where !sourceURLs.contains(url) {
             do {
-                let repo = try await SourceService.fetchSource(url: url, preferTIPA: preferTIPA)
+                let repo = try await SourceService.fetchSourceRaw(url: url)
                 sourceURLs.append(url)
                 sources.append(SourceEntry(url: url, repo: repo))
                 added += 1
+                let preferTIPA = self.preferTIPA
+                Task {
+                    let resolved = await SourceService.resolveRepoPackages(repo, preferTIPA: preferTIPA)
+                    if let idx = self.sources.firstIndex(where: { $0.url == url }) {
+                        self.sources[idx].repo = resolved
+                    }
+                }
             } catch {
                 sourceURLs.append(url)
                 brokenSources.append(BrokenSource(url: url, reason: error.localizedDescription))
@@ -336,6 +380,49 @@ final class AppState: ObservableObject {
 
     // MARK: - Queue operations
 
+    private func makeQueueItem(name: String,
+                               iconURL: String,
+                               bundleIdentifier: String,
+                               version: AppVersion) -> QueueItem {
+        let candidates = SourceService.candidateURLs(for: version)
+        let primary = resolvedURL(for: version) ?? candidates.ipa.first ?? candidates.tipa.first
+        let format = resolvedFormat(for: version)
+            ?? (primary.map { SourceService.pathExtension(of: $0) == "tipa" ? PackageFormat.tipa : .ipa })
+        let fallback = candidates.ipa.first { $0 != primary }
+        return QueueItem(action: .download,
+                         name: name,
+                         iconURL: iconURL,
+                         bundleIdentifier: bundleIdentifier,
+                         downloadURL: primary,
+                         fallbackDownloadURL: fallback,
+                         format: format,
+                         phase: .waiting)
+    }
+
+    /// Upgrades an already-visible queue item to .tipa in the background.
+    /// The caller never waits on network probes, so "获取/更新" responds instantly.
+    private func startFormatUpgrade(for itemID: UUID, version: AppVersion) {
+        guard preferTIPA, resolvedFormat(for: version) != .tipa else { return }
+        upgradeTasks[itemID]?.cancel()
+        if let idx = queue.firstIndex(where: { $0.id == itemID }), queue[idx].phase == .waiting {
+            queue[idx].phase = .resolving
+        }
+        upgradeTasks[itemID] = Task { [weak self] in
+            guard let self = self else { return }
+            let resolved = await SourceService.resolvePreferredURL(for: version, preferTIPA: true)
+            guard let resolved = resolved, !Task.isCancelled else { return }
+            guard let idx = self.queue.firstIndex(where: { $0.id == itemID }) else { return }
+            if self.queue[idx].phase == .resolving { self.queue[idx].phase = .waiting }
+            if resolved.1 == .tipa || self.queue[idx].format != .tipa {
+                self.queue[idx].downloadURL = resolved.0
+                self.queue[idx].format = resolved.1
+                if self.queue[idx].fallbackDownloadURL == nil {
+                    self.queue[idx].fallbackDownloadURL = SourceService.candidateURLs(for: version).ipa.first { $0 != resolved.0 }
+                }
+            }
+        }
+    }
+
     func enqueue(app: RepoApp, version: AppVersion) async {
         guard !isProcessingQueue else { return }
         guard let bundleID = app.bundleIdentifier, !bundleID.isEmpty else {
@@ -346,45 +433,53 @@ final class AppState: ObservableObject {
             alert = AppAlert(title: "已在队列中", message: "「\(app.name)」已在下载队列内。")
             return
         }
-        // Resolve at enqueue time so every subscribed source honours the .tipa preference
-        // even when a source refresh was interrupted or its HEAD probes were throttled.
-        let resolved = await SourceService.resolvePreferredURL(for: version, preferTIPA: preferTIPA)
-        guard let primary = resolved?.0 ?? resolvedURL(for: version) else {
+        let item = makeQueueItem(name: app.name,
+                                 iconURL: app.iconURL,
+                                 bundleIdentifier: bundleID,
+                                 version: version)
+        guard item.downloadURL != nil else {
             alert = AppAlert(title: "无法安装", message: "该版本没有下载地址。")
             return
         }
-        let format = resolved?.1 ?? resolvedFormat(for: version)
-        let fallback = SourceService.candidateURLs(for: version).ipa.first { $0 != primary }
-        let item = QueueItem(action: .download,
-                             name: app.name,
-                             iconURL: app.iconURL,
-                             bundleIdentifier: bundleID,
-                             downloadURL: primary,
-                             fallbackDownloadURL: fallback,
-                             format: format)
         queue.append(item)
         activeSheet = .queue
+        startFormatUpgrade(for: item.id, version: version)
     }
 
     func removeQueueItem(_ id: UUID) {
         guard !isProcessingQueue else { return }
-        queue.removeAll { $0.id == id }
+        upgradeTasks.removeValue(forKey: id)?.cancel()
+        withAnimation(.easeInOut(duration: 0.2)) {
+            queue.removeAll { $0.id == id }
+        }
     }
 
     func clearQueue() {
         guard !isProcessingQueue else { return }
-        queue.removeAll()
+        upgradeTasks.values.forEach { $0.cancel() }
+        upgradeTasks.removeAll()
+        withAnimation(.easeInOut(duration: 0.2)) { queue.removeAll() }
         InstalledAppsService.clearTemporaryFiles()
     }
 
-    /// Batch-updates all outdated TrollStore-managed apps, or a selected subset.
+    func clearFinishedQueueItems() {
+        guard !isProcessingQueue else { return }
+        let finishedIDs = queue.filter { $0.phase == .finished }.map(\.id)
+        guard !finishedIDs.isEmpty else { return }
+        withAnimation(.easeInOut(duration: 0.2)) {
+            queue.removeAll { finishedIDs.contains($0.id) }
+        }
+    }
+
+    /// Adds all outdated TrollStore apps in one @Published emission, opens the
+    /// queue immediately, upgrades .tipa in parallel, then starts processing.
     func enqueueBatchUpdates(bundleIDs: Set<String>? = nil) async {
         let candidates = updateCandidates.filter { bundleIDs?.contains($0.bundleIdentifier) ?? true }
         guard !candidates.isEmpty else { return }
         guard !isProcessingQueue else { return }
 
         let selfBundle = Bundle.main.bundleIdentifier
-        var added = 0
+        var newItems: [QueueItem] = []
         var skippedSelf = false
 
         for candidate in candidates {
@@ -393,31 +488,32 @@ final class AppState: ObservableObject {
                 continue
             }
             if hasQueuedItem(candidate.bundleIdentifier) { continue }
-            let resolved = await SourceService.resolvePreferredURL(for: candidate.version, preferTIPA: preferTIPA)
-            let primary = resolved?.0 ?? resolvedURL(for: candidate.version)
-            guard let downloadURL = primary else { continue }
-            let format = resolved?.1 ?? candidate.format
-            let fallback = SourceService.candidateURLs(for: candidate.version).ipa.first { $0 != downloadURL }
-            let item = QueueItem(action: .download,
-                                 name: candidate.displayName,
-                                 iconURL: candidate.app.iconURL,
-                                 bundleIdentifier: candidate.bundleIdentifier,
-                                 downloadURL: downloadURL,
-                                 fallbackDownloadURL: fallback,
-                                 format: format)
-            queue.append(item)
-            added += 1
+            let item = makeQueueItem(name: candidate.displayName,
+                                     iconURL: candidate.app.iconURL,
+                                     bundleIdentifier: candidate.bundleIdentifier,
+                                     version: candidate.version)
+            guard item.downloadURL != nil else { continue }
+            newItems.append(item)
         }
 
-        if added > 0 {
-            activeSheet = .queue
-            await processQueue()
-        } else if skippedSelf {
-            alert = AppAlert(title: "仅 TrollApps 自身有更新", message: "请前往应用详情手动更新 TrollApps。")
+        guard !newItems.isEmpty else {
+            if skippedSelf {
+                alert = AppAlert(title: "仅 TrollApps 自身有更新", message: "请前往应用详情手动更新 TrollApps。")
+            }
+            return
         }
-        if skippedSelf && added > 0 {
+
+        queue.append(contentsOf: newItems)
+        activeSheet = .queue
+        for item in newItems {
+            if let candidate = candidates.first(where: { $0.bundleIdentifier == item.bundleIdentifier }) {
+                startFormatUpgrade(for: item.id, version: candidate.version)
+            }
+        }
+        if skippedSelf {
             alert = AppAlert(title: "已加入批量更新", message: "已跳过 TrollApps 自身，请在应用详情中单独更新。")
         }
+        await processQueue()
     }
 
     func processQueue() async {
@@ -431,41 +527,64 @@ final class AppState: ObservableObject {
             let item = queue[index]
             switch item.action {
             case .download, .install:
-                let result = await DownloadService.download(item: item) { [weak self] (fraction: Double) in
+                // All upgrades run concurrently; awaiting one item's task costs
+                // a single probe round-trip rather than N sequential probes.
+                if let task = upgradeTasks.removeValue(forKey: item.id) {
+                    await task.value
+                }
+                guard index < queue.count else { break }
+                let current = queue[index]
+                queue[index].phase = .downloading
+                queue[index].progress = 0
+                let result = await DownloadService.download(item: current) { [weak self] fraction in
                     Task { @MainActor in
                         guard let self = self,
-                              let pos = self.queue.firstIndex(where: { $0.id == item.id }) else { return }
-                        self.queue[pos].progress = fraction * 100
+                              let pos = self.queue.firstIndex(where: { $0.id == current.id }) else { return }
+                        let percent = min(100, max(0, fraction * 100))
+                        // Throttle @Published writes so SwiftUI does not re-render on every byte.
+                        guard abs(percent - self.queue[pos].progress) >= 1 || percent >= 100 else { return }
+                        self.queue[pos].progress = percent
                     }
                 }
                 switch result {
                 case .success(let fileURL):
+                    queue[index].phase = .installing
                     let installResult = await Task.detached(priority: .userInitiated) {
                         TrollStoreService.installPackage(at: fileURL)
                     }.value
                     switch installResult {
                     case .success:
-                        queue[index].action = .finished
-                        queue[index].progress = 100
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                            queue[index].action = .finished
+                            queue[index].phase = .finished
+                            queue[index].progress = 100
+                        }
                         // Keep the resolved package format (TIPA/IPA) from the source,
                         // even though the staged file is always named .ipa.
                     case .failure(let message):
+                        queue[index].phase = .failed
                         queue[index].errorMessage = message.localizedDescription
                         try? FileManager.default.removeItem(at: fileURL)
                     }
                 case .failure(let message):
+                    queue[index].phase = .failed
                     queue[index].errorMessage = message.localizedDescription
                 }
 
             case .uninstall:
                 if let bundleID = item.bundleIdentifier {
+                    queue[index].phase = .installing
                     let result = await Task.detached(priority: .userInitiated) {
                         TrollStoreService.uninstallApp(bundleIdentifier: bundleID)
                     }.value
                     switch result {
                     case .success:
-                        queue[index].action = .finished
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                            queue[index].action = .finished
+                            queue[index].phase = .finished
+                        }
                     case .failure(let message):
+                        queue[index].phase = .failed
                         queue[index].errorMessage = message.localizedDescription
                     }
                 }
@@ -476,8 +595,10 @@ final class AppState: ObservableObject {
             index += 1
         }
 
+        upgradeTasks.values.forEach { $0.cancel() }
+        upgradeTasks.removeAll()
         installedApps = InstalledAppsService.installedApps()
-        let failed = queue.filter { $0.errorMessage != nil }.count
+        let failed = queue.filter { $0.phase == .failed }.count
         if failed > 0 {
             alert = AppAlert(title: "队列执行完毕", message: "有 \(failed) 项失败，请在队列中查看详情。")
         }

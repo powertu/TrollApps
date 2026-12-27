@@ -21,12 +21,42 @@ enum SourceService {
     private static let cacheLock = NSLock()
     private static var resolutionCache: [String: Resolution] = [:]
     private static var probeCache: [String: (value: Bool, date: Date)] = [:]
+    private static var githubAssetsCache: [String: (urls: [String], date: Date)] = [:]
+    private static var githubAssetsInflight: [String: Task<[String], Never>] = [:]
     private static let cacheTTL: TimeInterval = 5 * 60
+    private static let githubCacheTTL: TimeInterval = 15 * 60
+
+    /// Caps simultaneous HEAD/Range probes across all source refreshes so
+    /// transient connection failures never cause a false "TIPA not found".
+    private actor ProbeLimiter {
+        static let shared = ProbeLimiter()
+        private let limit = 8
+        private var available = 8
+        private var waiters: [CheckedContinuation<Void, Never>] = []
+
+        func acquire() async {
+            if available > 0 {
+                available -= 1
+                return
+            }
+            await withCheckedContinuation { waiters.append($0) }
+        }
+
+        func release() {
+            if let first = waiters.first {
+                waiters.removeFirst()
+                first.resume()
+            } else if available < limit {
+                available += 1
+            }
+        }
+    }
 
     static func clearResolutionCache() {
         cacheLock.lock(); defer { cacheLock.unlock() }
         resolutionCache.removeAll()
         probeCache.removeAll()
+        githubAssetsCache.removeAll()
     }
 
     private static func cachedResolution(for key: String) -> Resolution? {
@@ -51,6 +81,11 @@ enum SourceService {
     private static func storeProbe(for url: String, exists: Bool) {
         cacheLock.lock(); defer { cacheLock.unlock() }
         probeCache[url] = (exists, Date())
+    }
+
+    private static func storeGithubAssets(for api: String, urls: [String]) {
+        cacheLock.lock(); defer { cacheLock.unlock() }
+        githubAssetsCache[api] = (urls, Date())
     }
 
     // MARK: - URL helpers
@@ -92,18 +127,99 @@ enum SourceService {
     static func replacingExtension(_ urlString: String, with ext: String) -> String? {
         guard var components = URLComponents(string: urlString),
               let path = components.path as String? else { return nil }
-        let nsPath = path as NSString
-        let base = nsPath.deletingPathExtension
-        let directory = (base as NSString).deletingLastPathComponent
-        let filename = (base as NSString).lastPathComponent
+        return replacingPathExtension(path, in: &components, with: ext)
+    }
+
+    private static func replacingPathExtension(_ path: String,
+                                               in components: inout URLComponents,
+                                               with ext: String) -> String? {
+        let base = (path as NSString).deletingPathExtension as NSString
+        let directory = base.deletingLastPathComponent
+        let filename = base.lastPathComponent
         guard !filename.isEmpty else { return nil }
         let newPath = directory.isEmpty ? "/\(filename).\(ext)" : "\(directory)/\(filename).\(ext)"
-        if !path.hasPrefix("/") && newPath.hasPrefix("/") {
-            components.path = String(newPath.dropFirst())
-        } else {
-            components.path = newPath
-        }
+        components.path = path.hasPrefix("/") ? newPath : String(newPath.dropFirst())
         return components.url?.absoluteString
+    }
+
+    /// Derives likely sibling .tipa filenames when the repo publishes an .ipa
+    /// whose name differs from the .tipa asset (e.g. App-1.0-unsigned.ipa vs App-1.0.tipa).
+    private static func siblingTipaVariants(_ urlString: String) -> [String] {
+        guard var components = URLComponents(string: urlString),
+              let path = components.path as String? else { return [] }
+        let nsPath = path as NSString
+        guard nsPath.pathExtension.lowercased() == "ipa" else { return [] }
+        let base = nsPath.deletingPathExtension as NSString
+        let filename = base.lastPathComponent
+        let directory = base.deletingLastPathComponent
+        var stems = [filename]
+        for suffix in ["-unsigned", "_unsigned", "-unencrypted", "-ipa", "-raw", "-trollstore"] {
+            if filename.lowercased().hasSuffix(suffix.lowercased()) {
+                stems.append(String(filename.dropLast(suffix.count)))
+            }
+        }
+        return stems.compactMap { stem -> String? in
+            guard !stem.isEmpty else { return nil }
+            var copy = components
+            let newPath = directory.isEmpty ? "/\(stem).tipa" : "\(directory)/\(stem).tipa"
+            copy.path = path.hasPrefix("/") ? newPath : String(newPath.dropFirst())
+            return copy.url?.absoluteString
+        }.deduped
+    }
+
+    /// Maps a GitHub release asset URL to its releases API endpoint.
+    private static func githubReleaseAPI(for urlString: String) -> String? {
+        guard let components = URLComponents(string: urlString),
+              components.host?.lowercased() == "github.com" else { return nil }
+        let parts = components.path.split(separator: "/").map(String.init)
+        guard parts.count >= 6, parts[2] == "releases", parts[3] == "download" else { return nil }
+        let owner = parts[0], repo = parts[1], tag = parts[4]
+        if tag == "latest" { return "https://api.github.com/repos/\(owner)/\(repo)/releases/latest" }
+        guard let encodedTag = tag.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else { return nil }
+        return "https://api.github.com/repos/\(owner)/\(repo)/releases/tags/\(encodedTag)"
+    }
+
+    /// Lists real .tipa asset URLs from a GitHub release (cached 15 min).
+    /// Handles repos whose .tipa filename does not follow the .ipa filename.
+    private static func githubTipaAssets(api: String) async -> [String] {
+        cacheLock.lock()
+        if let cached = githubAssetsCache[api],
+           Date().timeIntervalSince(cached.date) < githubCacheTTL {
+            cacheLock.unlock()
+            return cached.urls
+        }
+        if let inflight = githubAssetsInflight[api] {
+            cacheLock.unlock()
+            return await inflight.value
+        }
+        let task = Task { await fetchGithubTipaAssets(api: api) }
+        githubAssetsInflight[api] = task
+        cacheLock.unlock()
+        let urls = await task.value
+        cacheLock.lock()
+        githubAssetsInflight.removeValue(forKey: api)
+        cacheLock.unlock()
+        return urls
+    }
+
+    private static func fetchGithubTipaAssets(api: String) async -> [String] {
+        guard let url = URL(string: api) else { return [] }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 5
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              let http = response as? HTTPURLResponse,
+              (200...299).contains(http.statusCode),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let assets = json["assets"] as? [[String: Any]] else {
+            // Do not cache rate-limit / network errors; explicit and derived probes still run.
+            return []
+        }
+        let urls = assets.compactMap { $0["browser_download_url"] as? String }
+            .filter { pathExtension(of: $0) == "tipa" }
+        storeGithubAssets(for: api, urls: urls)
+        return urls
     }
 
     // MARK: - Candidate construction
@@ -130,6 +246,9 @@ enum SourceService {
             }
         }
 
+        // 1. Explicit .tipa fields from community sources take top priority.
+        for url in version.explicitTipaURLs { addTipa(url) }
+
         let primary = version.downloadURL.trimmingCharacters(in: .whitespacesAndNewlines)
         if !primary.isEmpty {
             switch pathExtension(of: primary) {
@@ -137,20 +256,23 @@ enum SourceService {
                 addTipa(primary)
                 addIPA(replacingExtension(primary, with: "ipa"))
             case "ipa":
+                addIPA(primary)
                 addTipa(replacingExtension(primary, with: "tipa"))
-                addIPA(primary)
             default:
-                addTipa(primary + ".tipa")
                 addIPA(primary)
+                addTipa(primary + ".tipa")
             }
         }
 
-        // Explicit .tipa fields from community sources take top priority.
-        addTipa(version.tipaURL)
-        addTipa(version.tipaDownloadURL)
-        addTipa(version.downloadURLTipa)
         for url in version.extraDownloadURLs {
             addByExtension(url)
+        }
+
+        // 2. Sibling filename variants for repos that name the two assets differently.
+        if let primaryIPA = ipa.first {
+            for variant in siblingTipaVariants(primaryIPA) {
+                addTipa(variant)
+            }
         }
 
         return (tipa.deduped, ipa.deduped)
@@ -159,8 +281,17 @@ enum SourceService {
     // MARK: - Existence probe
 
     /// Returns true only when the URL is confirmed to exist on the server.
-    /// Servers rejecting HEAD (405/501/403) are probed with a 1-byte Range GET.
+    /// Servers rejecting HEAD (405/501/403/400 or timeout) are probed with a
+    /// 1-byte Range GET. Negative results from transient network errors are
+    /// never cached so a brief hiccup cannot permanently hide a .tipa package.
     static func urlExists(_ urlString: String) async -> Bool {
+        await ProbeLimiter.shared.acquire()
+        let result = await probeUnbounded(urlString)
+        await ProbeLimiter.shared.release()
+        return result
+    }
+
+    private static func probeUnbounded(_ urlString: String) async -> Bool {
         let normalized = normalizeURL(urlString)
         guard let url = URL(string: normalized),
               (url.scheme == "https" || url.scheme == "http") else { return false }
@@ -168,47 +299,52 @@ enum SourceService {
 
         var request = URLRequest(url: url)
         request.httpMethod = "HEAD"
-        request.timeoutInterval = 6
+        request.timeoutInterval = 8
         request.cachePolicy = .reloadIgnoringLocalCacheData
 
         do {
             let (_, response) = try await URLSession.shared.data(for: request)
-            guard let http = response as? HTTPURLResponse else { return false }
-            if (200...299).contains(http.statusCode) {
+            guard let http = response as? HTTPURLResponse else {
+                return await rangeProbe(url, normalized: normalized)
+            }
+            if (200...299).contains(http.statusCode) || http.statusCode == 416 {
                 storeProbe(for: normalized, exists: true)
                 return true
             }
-            if http.statusCode == 405 || http.statusCode == 501 || http.statusCode == 403 {
-                let result = await rangeProbe(url)
-                storeProbe(for: normalized, exists: result)
-                return result
+            // Only definitive statuses are cached as "missing".
+            if http.statusCode == 404 || http.statusCode == 410 {
+                storeProbe(for: normalized, exists: false)
+                return false
             }
-            storeProbe(for: normalized, exists: false)
-            return false
+            return await rangeProbe(url, normalized: normalized)
         } catch {
-            let result = await rangeProbe(url)
-            storeProbe(for: normalized, exists: result)
-            return result
+            return await rangeProbe(url, normalized: normalized)
         }
     }
 
     /// Reads at most one byte so servers that ignore `Range` never download the whole package.
-    private static func rangeProbe(_ url: URL) async -> Bool {
+    private static func rangeProbe(_ url: URL, normalized: String) async -> Bool {
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
-        request.timeoutInterval = 6
+        request.timeoutInterval = 8
         request.setValue("bytes=0-0", forHTTPHeaderField: "Range")
         request.cachePolicy = .reloadIgnoringLocalCacheData
         do {
             let (bytes, response) = try await URLSession.shared.bytes(for: request)
             guard let http = response as? HTTPURLResponse else { return false }
-            guard (200...299).contains(http.statusCode) || http.statusCode == 416 else { return false }
-            // Touch one byte (or finish immediately on 416) then cancel the task.
-            if http.statusCode != 416 {
-                for try await _ in bytes { break }
+            if (200...299).contains(http.statusCode) || http.statusCode == 416 {
+                if http.statusCode != 416 {
+                    for try await _ in bytes { break }
+                }
+                storeProbe(for: normalized, exists: true)
+                return true
             }
-            return true
+            if http.statusCode == 404 || http.statusCode == 410 || http.statusCode == 403 {
+                storeProbe(for: normalized, exists: false)
+            }
+            return false
         } catch {
+            // Transient failure: do not cache a negative result.
             return false
         }
     }
@@ -216,20 +352,35 @@ enum SourceService {
     // MARK: - Preferred package resolution
 
     /// Resolves the best available download URL for a version.
-    /// With `preferTIPA`, every .tipa candidate is probed before falling back to .ipa.
+    /// Priority with `preferTIPA`: explicit .tipa fields -> GitHub release .tipa
+    /// assets -> derived sibling .tipa names -> .ipa candidates.
     static func resolvePreferredURL(for version: AppVersion,
                                     preferTIPA: Bool) async -> (url: String, format: PackageFormat)? {
-        let key = version.downloadURL + "|" + (version.tipaURL ?? "")
-            + "|" + (version.tipaDownloadURL ?? "")
-            + "|" + (preferTIPA ? "tipa" : "ipa")
+        let candidates = candidateURLs(for: version)
+        let explicitSet = Set(version.explicitTipaURLs)
+        let explicitTipa = candidates.tipa.filter { explicitSet.contains($0) }
+        let derivedTipa = candidates.tipa.filter { !explicitSet.contains($0) }
+        let ipa = candidates.ipa
+
+        var tipaOrder = explicitTipa
+        if preferTIPA, let primaryIPA = ipa.first,
+           let api = githubReleaseAPI(for: primaryIPA) {
+            let assets = await githubTipaAssets(api: api)
+            tipaOrder.append(contentsOf: assets.filter { !tipaOrder.contains($0) })
+        }
+        tipaOrder.append(contentsOf: derivedTipa.filter { !tipaOrder.contains($0) })
+
+        let order: [(String, PackageFormat)] = preferTIPA
+            ? tipaOrder.map { ($0, .tipa) } + ipa.map { ($0, .ipa) }
+            : ipa.map { ($0, .ipa) } + tipaOrder.map { ($0, .tipa) }
+
+        // Include every candidate in the key; version.downloadURL alone collides
+        // when two sources share a primary URL but declare different .tipa fields.
+        let key = order.map { "\($0.0)|\($0.1.rawValue)" }.joined(separator: ";;")
+            + "|\(preferTIPA ? "tipa" : "ipa")"
         if let cached = cachedResolution(for: key) {
             return (cached.url, cached.format)
         }
-
-        let candidates = candidateURLs(for: version)
-        let order: [(String, PackageFormat)] = preferTIPA
-            ? candidates.tipa.map { ($0, .tipa) } + candidates.ipa.map { ($0, .ipa) }
-            : candidates.ipa.map { ($0, .ipa) } + candidates.tipa.map { ($0, .tipa) }
 
         for (url, format) in order {
             if await urlExists(url) {
@@ -259,16 +410,14 @@ enum SourceService {
         for (appIndex, app) in apps.enumerated() {
             for (versionIndex, version) in app.versions.enumerated() {
                 guard !version.downloadURL.isEmpty
-                        || version.tipaURL != nil
-                        || version.tipaDownloadURL != nil
-                        || version.downloadURLTipa != nil else { continue }
+                        || !version.explicitTipaURLs.isEmpty else { continue }
                 jobs.append(Job(appIndex: appIndex, versionIndex: versionIndex, version: version))
             }
         }
         guard !jobs.isEmpty else { return apps }
 
         var resolved = apps
-        let maxConcurrent = 12
+        let maxConcurrent = 6
         var cursor = 0
         while cursor < jobs.count {
             let end = min(cursor + maxConcurrent, jobs.count)
@@ -300,7 +449,8 @@ enum SourceService {
 
     // MARK: - Fetch
 
-    static func fetchSource(url rawURL: String, preferTIPA: Bool) async throws -> Repo {
+    /// Phase 1: decode JSON only, so the UI can render sources immediately.
+    static func fetchSourceRaw(url rawURL: String) async throws -> Repo {
         let normalized = normalizeURL(rawURL)
         guard let url = URL(string: normalized),
               (url.scheme == "https" || url.scheme == "http") else {
@@ -328,8 +478,20 @@ enum SourceService {
             copy.stableID = "\(normalized)#\(index)"
             return copy
         }
-        repo.apps = await resolveVersions(in: repo.apps, preferTIPA: preferTIPA)
         return repo
+    }
+
+    /// Phase 2: probe package URLs and annotate preferredDownloadURL / resolvedFormat.
+    static func resolveRepoPackages(_ repo: Repo, preferTIPA: Bool) async -> Repo {
+        var copy = repo
+        copy.apps = await resolveVersions(in: copy.apps, preferTIPA: preferTIPA)
+        return copy
+    }
+
+    /// Convenience wrapper combining both phases.
+    static func fetchSource(url rawURL: String, preferTIPA: Bool) async throws -> Repo {
+        let repo = try await fetchSourceRaw(url: rawURL)
+        return await resolveRepoPackages(repo, preferTIPA: preferTIPA)
     }
 }
 

@@ -74,6 +74,8 @@ struct AppVersion: Codable, Identifiable, Hashable {
     var tipaURL: String?
     var tipaDownloadURL: String?
     var downloadURLTipa: String?
+    var tipa: String?
+    var tipaUrl: String?
     var extraDownloadURLs: [String]
 
     /// Resolved by SourceService when refreshing sources (nil until resolved).
@@ -83,7 +85,7 @@ struct AppVersion: Codable, Identifiable, Hashable {
     enum CodingKeys: String, CodingKey {
         case absoluteVersion, version, date, localizedDescription, downloadURL, size
         case minOSVersion, minimumOSVersion, maxOSVersion
-        case tipaURL, tipaDownloadURL, downloadURLTipa
+        case tipaURL, tipaDownloadURL, downloadURLTipa, tipa, tipaUrl
         case extraDownloadURLs = "downloadURLs"
         case alternativeDownloadURLs
         case preferredDownloadURL, resolvedFormat
@@ -103,6 +105,8 @@ struct AppVersion: Codable, Identifiable, Hashable {
         tipaURL = try c.decodeIfPresent(String.self, forKey: .tipaURL)
         tipaDownloadURL = try c.decodeIfPresent(String.self, forKey: .tipaDownloadURL)
         downloadURLTipa = try c.decodeIfPresent(String.self, forKey: .downloadURLTipa)
+        tipa = try c.decodeIfPresent(String.self, forKey: .tipa)
+        tipaUrl = try c.decodeIfPresent(String.self, forKey: .tipaUrl)
 
         var urls: [String] = []
         if let primary = try? c.decodeIfPresent([String].self, forKey: .extraDownloadURLs) {
@@ -129,6 +133,8 @@ struct AppVersion: Codable, Identifiable, Hashable {
         try c.encodeIfPresent(tipaURL, forKey: .tipaURL)
         try c.encodeIfPresent(tipaDownloadURL, forKey: .tipaDownloadURL)
         try c.encodeIfPresent(downloadURLTipa, forKey: .downloadURLTipa)
+        try c.encodeIfPresent(tipa, forKey: .tipa)
+        try c.encodeIfPresent(tipaUrl, forKey: .tipaUrl)
         if !extraDownloadURLs.isEmpty { try c.encode(extraDownloadURLs, forKey: .extraDownloadURLs) }
         try c.encodeIfPresent(preferredDownloadURL, forKey: .preferredDownloadURL)
         try c.encodeIfPresent(resolvedFormat, forKey: .resolvedFormat)
@@ -157,6 +163,13 @@ struct AppVersion: Codable, Identifiable, Hashable {
     }
 
     var osRequirementLabel: String? { OSRequirement.label(for: minOSVersion) }
+
+    /// All explicit .tipa fields declared by the source, in priority order.
+    var explicitTipaURLs: [String] {
+        [tipaURL, tipaDownloadURL, downloadURLTipa, tipa, tipaUrl]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
 }
 
 // MARK: - Application
@@ -185,6 +198,9 @@ struct RepoApp: Codable, Identifiable, Hashable {
     var minOSVersion: String?
     var downloadURL: String?
     var tipaURL: String?
+    var tipaDownloadURL: String?
+    var downloadURLTipa: String?
+    var tipa: String?
     var developerName: String?
     var localizedDescription: String?
     var tintColor: String?
@@ -195,7 +211,8 @@ struct RepoApp: Codable, Identifiable, Hashable {
     enum CodingKeys: String, CodingKey {
         case name, subtitle, bundleIdentifier, version, versionDate, size
         case minOSVersion, minimumOSVersion
-        case downloadURL, tipaURL, developerName, localizedDescription, tintColor
+        case downloadURL, tipaURL, tipaDownloadURL, downloadURLTipa, tipa
+        case developerName, localizedDescription, tintColor
         case iconURL, screenshotURLs, screenshots, versions
     }
 
@@ -211,6 +228,9 @@ struct RepoApp: Codable, Identifiable, Hashable {
             ?? c.decodeIfPresent(String.self, forKey: .minimumOSVersion)
         downloadURL = try c.decodeIfPresent(String.self, forKey: .downloadURL)
         tipaURL = try c.decodeIfPresent(String.self, forKey: .tipaURL)
+        tipaDownloadURL = try c.decodeIfPresent(String.self, forKey: .tipaDownloadURL)
+        downloadURLTipa = try c.decodeIfPresent(String.self, forKey: .downloadURLTipa)
+        tipa = try c.decodeIfPresent(String.self, forKey: .tipa)
         developerName = try c.decodeIfPresent(String.self, forKey: .developerName)
         localizedDescription = try c.decodeIfPresent(String.self, forKey: .localizedDescription)
         tintColor = try c.decodeIfPresent(String.self, forKey: .tintColor)
@@ -234,6 +254,9 @@ struct RepoApp: Codable, Identifiable, Hashable {
         try c.encodeIfPresent(minOSVersion, forKey: .minOSVersion)
         try c.encodeIfPresent(downloadURL, forKey: .downloadURL)
         try c.encodeIfPresent(tipaURL, forKey: .tipaURL)
+        try c.encodeIfPresent(tipaDownloadURL, forKey: .tipaDownloadURL)
+        try c.encodeIfPresent(downloadURLTipa, forKey: .downloadURLTipa)
+        try c.encodeIfPresent(tipa, forKey: .tipa)
         try c.encodeIfPresent(developerName, forKey: .developerName)
         try c.encodeIfPresent(localizedDescription, forKey: .localizedDescription)
         try c.encodeIfPresent(tintColor, forKey: .tintColor)
@@ -247,16 +270,35 @@ struct RepoApp: Codable, Identifiable, Hashable {
     var availableVersions: [AppVersion] {
         var result = versions
         let url = downloadURL ?? ""
-        if (!url.isEmpty || tipaURL != nil), result.first?.downloadURL != url {
-            let synthesized = AppVersion(version: version ?? "",
-                                         date: versionDate,
-                                         localizedDescription: localizedDescription,
-                                         downloadURL: url,
-                                         size: size,
-                                         minOSVersion: minOSVersion,
-                                         tipaURL: tipaURL)
-            result.insert(synthesized, at: 0)
+        let topTipa = tipaURL
+        let topTipa2 = tipaDownloadURL
+        let topTipa3 = downloadURLTipa
+        let topTipa4 = tipa
+        let hasTipa = topTipa != nil || topTipa2 != nil || topTipa3 != nil || topTipa4 != nil
+        guard !url.isEmpty || hasTipa else { return result }
+
+        func mergeTipa(into version: inout AppVersion) {
+            if version.tipaURL == nil { version.tipaURL = topTipa }
+            if version.tipaDownloadURL == nil { version.tipaDownloadURL = topTipa2 }
+            if version.downloadURLTipa == nil { version.downloadURLTipa = topTipa3 }
+            if version.tipa == nil { version.tipa = topTipa4 }
         }
+
+        if let idx = result.firstIndex(where: { $0.downloadURL == url }) {
+            mergeTipa(into: &result[idx])
+            return result
+        }
+        var synthesized = AppVersion(version: version ?? "",
+                                     date: versionDate,
+                                     localizedDescription: localizedDescription,
+                                     downloadURL: url,
+                                     size: size,
+                                     minOSVersion: minOSVersion,
+                                     tipaURL: topTipa)
+        synthesized.tipaDownloadURL = topTipa2
+        synthesized.downloadURLTipa = topTipa3
+        synthesized.tipa = topTipa4
+        result.insert(synthesized, at: 0)
         return result
     }
 
@@ -391,6 +433,16 @@ enum QueueAction: String, Codable, Equatable, Hashable {
     case finished
 }
 
+/// Visual phase of a queue item, independent of its action.
+enum QueuePhase: String, Codable, Equatable, Hashable {
+    case waiting
+    case resolving
+    case downloading
+    case installing
+    case finished
+    case failed
+}
+
 struct QueueItem: Identifiable, Equatable, Hashable {
     let id: UUID
     var action: QueueAction
@@ -402,6 +454,7 @@ struct QueueItem: Identifiable, Equatable, Hashable {
     var format: PackageFormat?
     var progress: Double = 0
     var errorMessage: String?
+    var phase: QueuePhase = .waiting
     var isQueued: Bool = false
 
     init(id: UUID = UUID(),
