@@ -54,6 +54,7 @@ final class AppState: ObservableObject {
     }
     @Published var preferTIPA: Bool {
         didSet {
+            guard !isInitializing else { return }
             UserDefaults.standard.set(preferTIPA, forKey: "prefer_tipa")
             SourceService.clearResolutionCache()
             if !sources.isEmpty {
@@ -87,9 +88,11 @@ final class AppState: ObservableObject {
     /// Background .tipa upgrade tasks keyed by queue item ID. They start as
     /// soon as an item is optimistically added so the UI never waits on probes.
     private var upgradeTasks: [UUID: Task<Void, Never>] = [:]
+    private var resolutionTask: Task<Void, Never>?
+    private var isInitializing = true
 
     var appVersion: String {
-        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "3.3.0"
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "3.3.1"
     }
 
     init() {
@@ -107,7 +110,39 @@ final class AppState: ObservableObject {
         compactSources = defaults.object(forKey: "compact_repo_view") as? Bool ?? false
         appLanguage = defaults.string(forKey: "lang") ?? ""
         activeSheet = defaults.string(forKey: "appVersion") != appVersion ? .whatsNew : nil
-        installedApps = InstalledAppsService.installedApps()
+        isInitializing = false
+        loadInstalledApps()
+    }
+
+    /// Loads installed apps in chunks so decoding icons never blocks the first frame.
+    private func loadInstalledApps() {
+        Task.detached(priority: .utility) { [weak self] in
+            let bases = InstalledAppsService.installedAppBases()
+            await MainActor.run {
+                self?.assembleInstalledApps(bases)
+            }
+        }
+    }
+
+    private func assembleInstalledApps(_ bases: [InstalledAppsService.AppBase]) {
+        Task { [weak self] in
+            guard let self = self else { return }
+            let scale = UIScreen.main.scale
+            let iconFormat: Int32 = UIDevice.current.userInterfaceIdiom == .pad ? 8 : 10
+            var result: [InstalledApp] = []
+            result.reserveCapacity(bases.count)
+            for (index, base) in bases.enumerated() {
+                let icon = InstalledAppsService.appIcon(for: base.id, format: iconFormat, scale: scale)
+                result.append(InstalledApp(id: base.id,
+                                           name: base.name,
+                                           version: base.version,
+                                           isTrollStore: base.isTrollStore,
+                                           icon: icon))
+                // Yield to the main run loop every 20 icons so scrolling stays smooth.
+                if index % 20 == 19 { await Task.yield() }
+            }
+            self.installedApps = result
+        }
     }
 
     // MARK: - Computed helpers
@@ -234,8 +269,9 @@ final class AppState: ObservableObject {
 
     // MARK: - Source operations
 
-    /// Two-phase refresh: publish source JSON immediately, then probe package
-    /// URLs (.tipa first) in the background so the interface stays responsive.
+    /// Fast source refresh: download and publish JSON only. Package format
+    /// probing runs in a separate, budgeted background task so first launch
+    /// renders the catalogue immediately instead of waiting on ~1,500 HEAD requests.
     func refresh() async {
         guard !isRefreshing else { return }
         isRefreshing = true
@@ -281,38 +317,44 @@ final class AppState: ObservableObject {
         }
         sources = fetched.sorted { (order[$0.url] ?? Int.max) < (order[$1.url] ?? Int.max) }
         brokenSources = broken
-        installedApps = InstalledAppsService.installedApps()
         lastRefresh = Date()
+        startBackgroundResolution()
+    }
 
-        // Phase 2: resolve package formats with bounded concurrency and update
-        // each source as soon as its probes finish.
-        let preferTIPA = self.preferTIPA
+    /// Bounded background .tipa / .ipa resolution. Uses the persisted probe cache
+    /// first, caps concurrency and total wall time, and never blocks source refresh.
+    private func startBackgroundResolution() {
+        resolutionTask?.cancel()
         let pending = sources
-        guard !pending.isEmpty else { return }
+        let preferTIPA = self.preferTIPA
+        guard !pending.isEmpty else {
+            isResolvingPackages = false
+            return
+        }
         isResolvingPackages = true
-        defer { isResolvingPackages = false }
-
-        await withTaskGroup(of: (String, Repo).self) { group in
-            var iterator = pending.makeIterator()
-            for _ in 0..<min(3, pending.count) {
-                guard let entry = iterator.next() else { break }
-                group.addTask {
-                    let resolved = await SourceService.resolveRepoPackages(entry.repo, preferTIPA: preferTIPA)
-                    return (entry.url, resolved)
-                }
-            }
-            for await (url, repo) in group {
-                if let idx = self.sources.firstIndex(where: { $0.url == url }) {
-                    self.sources[idx].repo = repo
-                }
-                if let next = iterator.next() {
-                    let entry = next
+        resolutionTask = Task { [weak self] in
+            guard let self = self else { return }
+            await withTaskGroup(of: (String, Repo).self) { group in
+                var iterator = pending.makeIterator()
+                for _ in 0..<min(2, pending.count) {
+                    guard let entry = iterator.next() else { break }
                     group.addTask {
-                        let resolved = await SourceService.resolveRepoPackages(entry.repo, preferTIPA: preferTIPA)
-                        return (entry.url, resolved)
+                        (entry.url, await SourceService.resolveRepoPackages(entry.repo, preferTIPA: preferTIPA))
+                    }
+                }
+                for await (url, repo) in group {
+                    guard !Task.isCancelled else { break }
+                    if let idx = self.sources.firstIndex(where: { $0.url == url }) {
+                        self.sources[idx].repo = repo
+                    }
+                    if let next = iterator.next() {
+                        group.addTask {
+                            (next.url, await SourceService.resolveRepoPackages(next.repo, preferTIPA: preferTIPA))
+                        }
                     }
                 }
             }
+            if !Task.isCancelled { self.isResolvingPackages = false }
         }
     }
 
@@ -336,18 +378,15 @@ final class AppState: ObservableObject {
                 sourceURLs.append(url)
                 sources.append(SourceEntry(url: url, repo: repo))
                 added += 1
-                let preferTIPA = self.preferTIPA
-                Task {
-                    let resolved = await SourceService.resolveRepoPackages(repo, preferTIPA: preferTIPA)
-                    if let idx = self.sources.firstIndex(where: { $0.url == url }) {
-                        self.sources[idx].repo = resolved
-                    }
-                }
             } catch {
                 sourceURLs.append(url)
                 brokenSources.append(BrokenSource(url: url, reason: error.localizedDescription))
                 added += 1
             }
+        }
+
+        if added > 0 {
+            startBackgroundResolution()
         }
 
         if added == 0 {
@@ -597,7 +636,7 @@ final class AppState: ObservableObject {
 
         upgradeTasks.values.forEach { $0.cancel() }
         upgradeTasks.removeAll()
-        installedApps = InstalledAppsService.installedApps()
+        loadInstalledApps()
         let failed = queue.filter { $0.phase == .failed }.count
         if failed > 0 {
             alert = AppAlert(title: "队列执行完毕", message: "有 \(failed) 项失败，请在队列中查看详情。")
@@ -610,7 +649,7 @@ final class AppState: ObservableObject {
         }.value
         switch result {
         case .success:
-            installedApps = InstalledAppsService.installedApps()
+            loadInstalledApps()
             alert = AppAlert(title: "已卸载", message: "已卸载「\(app.name)」。")
         case .failure(let message):
             alert = AppAlert(title: "卸载失败", message: message.localizedDescription)

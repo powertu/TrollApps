@@ -10,11 +10,17 @@ import UIKit
 
 enum InstalledAppsService {
 
-    static func installedApps() -> [InstalledApp] {
+    struct AppBase: Sendable {
+        let id: String
+        let name: String
+        let version: String
+        let isTrollStore: Bool
+    }
+
+    /// Lightweight enumeration without decoding icons. Safe to call off the main thread.
+    static func installedAppBases() -> [AppBase] {
         let bundleURLs = TAAllInstalledBundleURLs() ?? []
-        let scale = UIScreen.main.scale
-        let iconFormat: Int32 = UIDevice.current.userInterfaceIdiom == .pad ? 8 : 10
-        var apps: [InstalledApp] = []
+        var apps: [AppBase] = []
 
         for bundleURL in bundleURLs {
             let infoPath = bundleURL.appendingPathComponent("Info.plist").path
@@ -33,19 +39,31 @@ enum InstalledAppsService {
             let marker = bundleURL.deletingLastPathComponent().appendingPathComponent("_TrollStore")
             let isTrollStore = FileManager.default.fileExists(atPath: marker.path)
 
-            let icon = UIImage.ta_applicationIconImage(
-                forBundleIdentifier: bundleID,
-                format: iconFormat,
-                scale: scale
-            )
-
-            apps.append(InstalledApp(id: bundleID,
-                                     name: name,
-                                     version: version,
-                                     isTrollStore: isTrollStore,
-                                     icon: icon))
+            apps.append(AppBase(id: bundleID, name: name, version: version, isTrollStore: isTrollStore))
         }
         return apps.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    /// Must be called on the main thread (private UIKit icon API).
+    static func appIcon(for bundleIdentifier: String, format: Int32, scale: CGFloat) -> UIImage? {
+        UIImage.ta_applicationIconImage(
+            forBundleIdentifier: bundleIdentifier,
+            format: format,
+            scale: scale
+        )
+    }
+
+    static func installedApps() -> [InstalledApp] {
+        let bases = installedAppBases()
+        let scale = UIScreen.main.scale
+        let iconFormat: Int32 = UIDevice.current.userInterfaceIdiom == .pad ? 8 : 10
+        return bases.map { base in
+            InstalledApp(id: base.id,
+                         name: base.name,
+                         version: base.version,
+                         isTrollStore: base.isTrollStore,
+                         icon: appIcon(for: base.id, format: iconFormat, scale: scale))
+        }
     }
 
     static func openApp(_ bundleIdentifier: String) {

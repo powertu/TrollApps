@@ -45,20 +45,24 @@
 
 ## .tipa 优先 / .ipa 回退
 
-软件源刷新（含「检查更新」「全部更新」）时，对**每个订阅源的全部版本**执行以下解析（设置中可关闭，默认开启）：
+软件源刷新（含「检查更新」「全部更新」）时，对软件源版本执行以下解析（设置中可关闭，默认开启）：
 
 1. 按优先级收集 `.tipa` 候选：
    - 显式字段：`tipaURL` / `tipaDownloadURL` / `downloadURLTipa` / `tipa` / `tipaUrl`，以及 `downloadURLs` / `alternativeDownloadURLs` 中的 `.tipa`（应用顶层与版本对象均可）。
-   - GitHub Release 同名资源：若 `.ipa` 来自 `github.com/<owner>/<repo>/releases/download/<tag>/...`，查询该 Release 的资产列表（缓存 15 分钟），找出真实 `.tipa` 文件名。这覆盖了 `.ipa` 与 `.tipa` 文件名不一致的仓库（如 `App-1.0-unsigned.ipa` 与 `App-1.0.tipa`）。
+   - GitHub Release 同名资源：若 `.ipa` 来自 `github.com/<owner>/<repo>/releases/download/<tag>/...`，查询该 Release 的资产列表（缓存 24 小时），找出真实 `.tipa` 文件名。这覆盖了 `.ipa` 与 `.tipa` 文件名不一致的仓库（如 `App-1.0-unsigned.ipa` 与 `App-1.0.tipa`）。
    - 文件名变体推导：同名 `.tipa`，以及去除 `-unsigned` / `_unsigned` / `-unencrypted` / `-ipa` / `-raw` / `-trollstore` 后缀后的 `.tipa`。
    - `downloadURL` 本身即为 `.tipa` 时直接使用。
 2. 对每个候选发送 `HEAD` 请求；若服务器不支持 HEAD（405/501/403/其他非 404 状态）或请求失败，改用 `Range: bytes=0-0` 的 GET 探测（最多读取 1 字节即取消，不会下载整包）。
 3. 首个确认存在（2xx/416）的 `.tipa` 被选为 `preferredDownloadURL`，格式标记为 `TIPA`。
 4. 若所有 `.tipa` 均不存在，则回退到 `.ipa` 下载地址，格式标记为 `IPA`。
-5. **两阶段刷新与后台升级**：先立即展示软件源 JSON 内容，再在后台探测包格式并逐源更新徽章；点击「获取」「更新」或「全部更新」时立即入队并打开队列，同时并发在后台升级为 `.tipa`，因此界面不会等待网络探测。
+5. **刷新与探测彻底解耦**：`refresh()` 只下载并发布软件源 JSON，首屏立即呈现全部应用；`.tipa` 探测由独立的后台任务执行，带 20 秒时间预算、仅探测每个 Bundle ID 的最新版本，并按源逐个更新徽章。点击「获取」「更新」或「全部更新」时立即入队并打开队列，同时并发在后台升级为 `.tipa`，因此界面不会等待网络探测。
 6. 下载阶段若首选 `.tipa` 请求失败，会自动尝试同版本的 `.ipa` 兜底地址；下载后统一暂存为 `/var/mobile/.TrollApps/tmp/<UUID>.ipa`，与上游 TrollApps 的暂存布局一致，供 root helper 静默安装。
 
-探测与解析结果分别带 5 分钟内存缓存；全局 HEAD/Range 探测并发上限为 8、单源版本探测并发上限为 6，避免连接拥塞造成误判。只有明确的 404/410/403 才会缓存「不存在」，瞬时网络错误不缓存，保证网络波动后仍能优先拿到 `.tipa`。切换「优先获取 .tipa」开关会清空缓存并自动刷新全部软件源。
+### 冷启动性能与限流保护
+
+- **持久化缓存**：探测、解析与 GitHub Release 资产结果写入 `Application Support/TrollApps/package-cache.json`（24 小时 TTL），冷启动直接加载，第二次打开几乎无需重复探测。软件源 JSON 另存 `source-cache/`，网络异常时回退到上次成功的快照，避免误报「源损坏」。
+- **GitHub API 配额与熔断**：匿名 GitHub API 仅 60 次/小时，因此单次启动最多发起 12 次 Release 资产查询，一旦收到 403/429 立即熔断本次会话，后续仅依赖显式字段与文件名推导，不再出现限流风暴。
+- **并发与超时**：全局 HEAD/Range 探测并发上限 6、单源版本探测并发上限 6，单次探测超时 4 秒、源 JSON 超时 12 秒。只有明确的 404/410/403 才会缓存「不存在」，瞬时网络错误不缓存。切换「优先获取 .tipa」开关会清空缓存并自动刷新全部软件源。
 
 ## URL Scheme
 

@@ -11,6 +11,13 @@ struct WhatsNewView: View {
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
+                    section("3.3.1 首次启动与软件源刷新优化") {
+                        Label("软件源刷新只下载并展示 JSON，TIPA 探测改为后台有预算执行，首屏秒开", systemImage: "bolt.fill")
+                        Label("探测结果持久化缓存（24 小时），再次打开无需重复上千次网络探测", systemImage: "internaldrive")
+                        Label("GitHub Release API 增加配额与 403/429 熔断，消除匿名限流导致的刷新异常", systemImage: "checkmark.shield")
+                        Label("软件源 JSON 增加本地快照兜底，网络抖动时仍能显示上次成功的内容", systemImage: "wifi.exclamationmark")
+                        Label("已安装应用图标分批加载，避免首次启动阻塞主线程", systemImage: "app.badge.checkmark")
+                    }
                     section("3.3.0 界面与队列流畅性优化") {
                         Label("已安装页面改为 App Store 风格，可更新应用置顶显示并提供「全部更新」", systemImage: "app.badge.checkmark")
                         Label("点击获取/更新立即入队并打开队列，TIPA 探测改为后台并行升级，不再等待网络", systemImage: "bolt.fill")

@@ -78,7 +78,7 @@ struct InstalledView: View {
                                     }
                                 }
                             } label: {
-                                if isChecking || state.isResolvingPackages {
+                                if isChecking {
                                     ProgressView()
                                         .controlSize(.small)
                                 } else {

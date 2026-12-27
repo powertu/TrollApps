@@ -10,57 +10,102 @@ import Foundation
 
 enum SourceService {
 
-    // MARK: - Caches (actor-isolated for Swift 6 async safety)
+    // MARK: - Caches (actor-isolated for Swift 6 async safety, persisted on disk)
 
     private actor CacheStore {
-        struct Resolution {
+        struct CachedResolution: Codable {
             let url: String
             let format: PackageFormat
             let date: Date
         }
-
-        private let cacheTTL: TimeInterval = 5 * 60
-        private let githubCacheTTL: TimeInterval = 15 * 60
-        private var resolutionCache: [String: Resolution] = [:]
-        private var probeCache: [String: (value: Bool, date: Date)] = [:]
-        private var githubAssetsCache: [String: (urls: [String], date: Date)] = [:]
-        private var githubAssetsInflight: [String: Task<[String], Never>] = [:]
-
-        func clear() {
-            resolutionCache.removeAll()
-            probeCache.removeAll()
-            githubAssetsCache.removeAll()
-            githubAssetsInflight.removeAll()
+        struct CachedProbe: Codable {
+            let value: Bool
+            let date: Date
+        }
+        struct CachedAssets: Codable {
+            let urls: [String]
+            let date: Date
+        }
+        struct Snapshot: Codable {
+            var resolutions: [String: CachedResolution] = [:]
+            var probes: [String: CachedProbe] = [:]
+            var githubAssets: [String: CachedAssets] = [:]
         }
 
-        func resolution(for key: String) -> Resolution? {
-            guard let entry = resolutionCache[key],
+        private let cacheTTL: TimeInterval = 24 * 60 * 60
+        private let githubCacheTTL: TimeInterval = 24 * 60 * 60
+        private var resolutions: [String: CachedResolution] = [:]
+        private var probes: [String: CachedProbe] = [:]
+        private var githubAssets: [String: CachedAssets] = [:]
+        private var githubAssetsInflight: [String: Task<[String], Never>] = [:]
+        /// Anonymous GitHub API allows 60 requests/hour; cap per launch and
+        /// stop immediately on 403/429 so a large source never triggers rate-limit storms.
+        private var githubAPIBudget = 12
+        private var githubRateLimited = false
+        private var persistTask: Task<Void, Never>?
+
+        private let snapshotURL: URL? = {
+            guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
+                return nil
+            }
+            return base.appendingPathComponent("TrollApps/package-cache.json", isDirectory: false)
+        }()
+
+        init() {
+            guard let url = snapshotURL,
+                  let data = try? Data(contentsOf: url),
+                  let snapshot = try? JSONDecoder().decode(Snapshot.self, from: data) else { return }
+            let now = Date()
+            resolutions = snapshot.resolutions.filter { now.timeIntervalSince($0.value.date) < cacheTTL }
+            probes = snapshot.probes.filter { now.timeIntervalSince($0.value.date) < cacheTTL }
+            githubAssets = snapshot.githubAssets.filter { now.timeIntervalSince($0.value.date) < githubCacheTTL }
+        }
+
+        func clear() {
+            resolutions.removeAll()
+            probes.removeAll()
+            githubAssets.removeAll()
+            githubAssetsInflight.removeAll()
+            githubAPIBudget = 12
+            githubRateLimited = false
+            persistTask?.cancel()
+            persistTask = nil
+            if let url = snapshotURL {
+                try? FileManager.default.removeItem(at: url)
+            }
+        }
+
+        func resolution(for key: String) -> CachedResolution? {
+            guard let entry = resolutions[key],
                   Date().timeIntervalSince(entry.date) < cacheTTL else { return nil }
             return entry
         }
 
         func setResolution(_ url: String, format: PackageFormat, for key: String) {
-            resolutionCache[key] = Resolution(url: url, format: format, date: Date())
+            resolutions[key] = CachedResolution(url: url, format: format, date: Date())
+            schedulePersist()
         }
 
         func probe(for url: String) -> Bool? {
-            guard let entry = probeCache[url],
+            guard let entry = probes[url],
                   Date().timeIntervalSince(entry.date) < cacheTTL else { return nil }
             return entry.value
         }
 
         func setProbe(_ exists: Bool, for url: String) {
-            probeCache[url] = (exists, Date())
+            probes[url] = CachedProbe(value: exists, date: Date())
+            schedulePersist()
         }
 
         func githubAssets(for api: String) -> [String]? {
-            guard let entry = githubAssetsCache[api],
+            guard let entry = githubAssets[api],
                   Date().timeIntervalSince(entry.date) < githubCacheTTL else { return nil }
             return entry.urls
         }
 
         func setGithubAssets(_ urls: [String], for api: String) {
-            githubAssetsCache[api] = (urls, Date())
+            githubAssets[api] = CachedAssets(urls: urls, date: Date())
+            schedulePersist()
         }
 
         func inflightGithubTask(for api: String) -> Task<[String], Never>? {
@@ -74,14 +119,48 @@ enum SourceService {
         func clearInflightGithubTask(for api: String) {
             githubAssetsInflight.removeValue(forKey: api)
         }
+
+        func canRequestGithubAPI() -> Bool {
+            !githubRateLimited && githubAPIBudget > 0
+        }
+
+        func consumeGithubAPI() {
+            if githubAPIBudget > 0 { githubAPIBudget -= 1 }
+        }
+
+        func markGithubRateLimited() {
+            githubRateLimited = true
+        }
+
+        private func schedulePersist() {
+            guard persistTask == nil, let url = snapshotURL else { return }
+            let snapshot = Snapshot(resolutions: resolutions, probes: probes, githubAssets: githubAssets)
+            persistTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                guard let self = self else { return }
+                await self.flush(snapshot: snapshot, to: url)
+                await self.clearPersistTask()
+            }
+        }
+
+        private func clearPersistTask() {
+            persistTask = nil
+        }
+
+        private func flush(snapshot: Snapshot, to url: URL) {
+            guard let data = try? JSONEncoder().encode(snapshot) else { return }
+            let folder = url.deletingLastPathComponent()
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try? data.write(to: url, options: .atomic)
+        }
     }
 
     /// Caps simultaneous HEAD/Range probes across all source refreshes so
     /// transient connection failures never cause a false "TIPA not found".
     private actor ProbeLimiter {
         static let shared = ProbeLimiter()
-        private let limit = 8
-        private var available = 8
+        private let limit = 6
+        private var available = 6
         private var waiters: [CheckedContinuation<Void, Never>] = []
 
         func acquire() async {
@@ -115,6 +194,20 @@ enum SourceService {
         guard !trimmed.isEmpty else { return "" }
         if trimmed.contains("://") { return trimmed }
         return "https://" + trimmed
+    }
+
+    /// Stable, short filename for the last-good source JSON snapshot.
+    private static func sourceCacheURL(for normalizedURL: String) -> URL? {
+        guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
+            return nil
+        }
+        var hash: UInt64 = 0xcbf29ce484222325
+        for byte in normalizedURL.utf8 {
+            hash ^= UInt64(byte)
+            hash = hash &* 0x100000001b3
+        }
+        let key = String(format: "%016llx", hash)
+        return base.appendingPathComponent("TrollApps/source-cache/\(key).json", isDirectory: false)
     }
 
     static func encodeSources(_ urls: [String]) -> String {
@@ -214,23 +307,33 @@ enum SourceService {
     }
 
     private static func fetchGithubTipaAssets(api: String) async -> [String] {
-        guard let url = URL(string: api) else { return [] }
+        guard await cacheStore.canRequestGithubAPI(),
+              let url = URL(string: api) else { return [] }
+        await cacheStore.consumeGithubAPI()
         var request = URLRequest(url: url)
-        request.timeoutInterval = 5
+        request.timeoutInterval = 3
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
-              let http = response as? HTTPURLResponse,
-              (200...299).contains(http.statusCode),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let assets = json["assets"] as? [[String: Any]] else {
-            // Do not cache rate-limit / network errors; explicit and derived probes still run.
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse else { return [] }
+            if http.statusCode == 403 || http.statusCode == 429 {
+                await cacheStore.markGithubRateLimited()
+                return []
+            }
+            guard (200...299).contains(http.statusCode),
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let assets = json["assets"] as? [[String: Any]] else {
+                // Do not cache rate-limit / network errors; explicit and derived probes still run.
+                return []
+            }
+            let urls = assets.compactMap { $0["browser_download_url"] as? String }
+                .filter { pathExtension(of: $0) == "tipa" }
+            await cacheStore.setGithubAssets(urls, for: api)
+            return urls
+        } catch {
             return []
         }
-        let urls = assets.compactMap { $0["browser_download_url"] as? String }
-            .filter { pathExtension(of: $0) == "tipa" }
-        await cacheStore.setGithubAssets(urls, for: api)
-        return urls
     }
 
     // MARK: - Candidate construction
@@ -310,7 +413,7 @@ enum SourceService {
 
         var request = URLRequest(url: url)
         request.httpMethod = "HEAD"
-        request.timeoutInterval = 8
+        request.timeoutInterval = 4
         request.cachePolicy = .reloadIgnoringLocalCacheData
 
         do {
@@ -337,7 +440,7 @@ enum SourceService {
     private static func rangeProbe(_ url: URL, normalized: String) async -> Bool {
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
-        request.timeoutInterval = 8
+        request.timeoutInterval = 4
         request.setValue("bytes=0-0", forHTTPHeaderField: "Range")
         request.cachePolicy = .reloadIgnoringLocalCacheData
         do {
@@ -414,23 +517,32 @@ enum SourceService {
         return nil
     }
 
-    /// Resolves every version across all sources with a bounded concurrency window.
-    static func resolveVersions(in apps: [RepoApp], preferTIPA: Bool) async -> [RepoApp] {
+    /// Resolves package URLs with a bounded concurrency window and a strict
+    /// time budget. On a cold launch only the newest version of each app is
+    /// probed; historical versions are resolved on demand when enqueued.
+    static func resolveVersions(in apps: [RepoApp],
+                                preferTIPA: Bool,
+                                budget: TimeInterval = 20) async -> [RepoApp] {
+        let deadline = Date().addingTimeInterval(budget)
         struct Job { let appIndex: Int; let versionIndex: Int; let version: AppVersion }
         var jobs: [Job] = []
+        var seenBundles: Set<String> = []
         for (appIndex, app) in apps.enumerated() {
-            for (versionIndex, version) in app.versions.enumerated() {
-                guard !version.downloadURL.isEmpty
-                        || !version.explicitTipaURLs.isEmpty else { continue }
-                jobs.append(Job(appIndex: appIndex, versionIndex: versionIndex, version: version))
-            }
+            let key = app.bundleIdentifier ?? app.stableID
+            guard seenBundles.insert(key).inserted else { continue }
+            guard let versionIndex = app.versions.firstIndex(where: {
+                !$0.downloadURL.isEmpty || !$0.explicitTipaURLs.isEmpty
+            }) else { continue }
+            jobs.append(Job(appIndex: appIndex,
+                            versionIndex: versionIndex,
+                            version: app.versions[versionIndex]))
         }
         guard !jobs.isEmpty else { return apps }
 
         var resolved = apps
         let maxConcurrent = 6
         var cursor = 0
-        while cursor < jobs.count {
+        while cursor < jobs.count, Date() < deadline {
             let end = min(cursor + maxConcurrent, jobs.count)
             let batch = Array(jobs[cursor..<end])
             let results = await withTaskGroup(of: (Int, (String, PackageFormat)?).self) { group in
@@ -461,6 +573,7 @@ enum SourceService {
     // MARK: - Fetch
 
     /// Phase 1: decode JSON only, so the UI can render sources immediately.
+    /// A last-good disk snapshot is used when the network fails temporarily.
     static func fetchSourceRaw(url rawURL: String) async throws -> Repo {
         let normalized = normalizeURL(rawURL)
         guard let url = URL(string: normalized),
@@ -469,13 +582,29 @@ enum SourceService {
         }
 
         var request = URLRequest(url: url)
-        request.timeoutInterval = 20
+        request.timeoutInterval = 12
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("application/json", forHTTPHeaderField: "Accept")
 
-        let (data, response) = try await URLSession.shared.data(for: request)
-        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-            throw URLError(.badServerResponse)
+        let data: Data
+        do {
+            let (fetched, response) = try await URLSession.shared.data(for: request)
+            if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                throw URLError(.badServerResponse)
+            }
+            data = fetched
+            if let cacheURL = sourceCacheURL(for: normalized) {
+                let snapshot = fetched
+                Task.detached(priority: .utility) {
+                    let folder = cacheURL.deletingLastPathComponent()
+                    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                    try? snapshot.write(to: cacheURL, options: .atomic)
+                }
+            }
+        } catch {
+            guard let cacheURL = sourceCacheURL(for: normalized),
+                  let cached = try? Data(contentsOf: cacheURL) else { throw error }
+            data = cached
         }
 
         var repo = try JSONDecoder().decode(Repo.self, from: data)
