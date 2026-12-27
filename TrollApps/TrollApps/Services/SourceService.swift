@@ -10,21 +10,71 @@ import Foundation
 
 enum SourceService {
 
-    // MARK: - Caches
+    // MARK: - Caches (actor-isolated for Swift 6 async safety)
 
-    private struct Resolution {
-        let url: String
-        let format: PackageFormat
-        let date: Date
+    private actor CacheStore {
+        struct Resolution {
+            let url: String
+            let format: PackageFormat
+            let date: Date
+        }
+
+        private let cacheTTL: TimeInterval = 5 * 60
+        private let githubCacheTTL: TimeInterval = 15 * 60
+        private var resolutionCache: [String: Resolution] = [:]
+        private var probeCache: [String: (value: Bool, date: Date)] = [:]
+        private var githubAssetsCache: [String: (urls: [String], date: Date)] = [:]
+        private var githubAssetsInflight: [String: Task<[String], Never>] = [:]
+
+        func clear() {
+            resolutionCache.removeAll()
+            probeCache.removeAll()
+            githubAssetsCache.removeAll()
+            githubAssetsInflight.removeAll()
+        }
+
+        func resolution(for key: String) -> Resolution? {
+            guard let entry = resolutionCache[key],
+                  Date().timeIntervalSince(entry.date) < cacheTTL else { return nil }
+            return entry
+        }
+
+        func setResolution(_ url: String, format: PackageFormat, for key: String) {
+            resolutionCache[key] = Resolution(url: url, format: format, date: Date())
+        }
+
+        func probe(for url: String) -> Bool? {
+            guard let entry = probeCache[url],
+                  Date().timeIntervalSince(entry.date) < cacheTTL else { return nil }
+            return entry.value
+        }
+
+        func setProbe(_ exists: Bool, for url: String) {
+            probeCache[url] = (exists, Date())
+        }
+
+        func githubAssets(for api: String) -> [String]? {
+            guard let entry = githubAssetsCache[api],
+                  Date().timeIntervalSince(entry.date) < githubCacheTTL else { return nil }
+            return entry.urls
+        }
+
+        func setGithubAssets(_ urls: [String], for api: String) {
+            githubAssetsCache[api] = (urls, Date())
+        }
+
+        func inflightGithubTask(for api: String) -> Task<[String], Never>? {
+            githubAssetsInflight[api]
+        }
+
+        func setInflightGithubTask(_ task: Task<[String], Never>, for api: String) {
+            githubAssetsInflight[api] = task
+        }
+
+        func clearInflightGithubTask(for api: String) {
+            githubAssetsInflight.removeValue(forKey: api)
+        }
     }
-
-    private static let cacheLock = NSLock()
-    private static var resolutionCache: [String: Resolution] = [:]
-    private static var probeCache: [String: (value: Bool, date: Date)] = [:]
-    private static var githubAssetsCache: [String: (urls: [String], date: Date)] = [:]
-    private static var githubAssetsInflight: [String: Task<[String], Never>] = [:]
-    private static let cacheTTL: TimeInterval = 5 * 60
-    private static let githubCacheTTL: TimeInterval = 15 * 60
 
     /// Caps simultaneous HEAD/Range probes across all source refreshes so
     /// transient connection failures never cause a false "TIPA not found".
@@ -52,40 +102,10 @@ enum SourceService {
         }
     }
 
+    private static let cacheStore = CacheStore()
+
     static func clearResolutionCache() {
-        cacheLock.lock(); defer { cacheLock.unlock() }
-        resolutionCache.removeAll()
-        probeCache.removeAll()
-        githubAssetsCache.removeAll()
-    }
-
-    private static func cachedResolution(for key: String) -> Resolution? {
-        cacheLock.lock(); defer { cacheLock.unlock() }
-        guard let entry = resolutionCache[key],
-              Date().timeIntervalSince(entry.date) < cacheTTL else { return nil }
-        return entry
-    }
-
-    private static func storeResolution(for key: String, url: String, format: PackageFormat) {
-        cacheLock.lock(); defer { cacheLock.unlock() }
-        resolutionCache[key] = Resolution(url: url, format: format, date: Date())
-    }
-
-    private static func cachedProbe(for url: String) -> Bool? {
-        cacheLock.lock(); defer { cacheLock.unlock() }
-        guard let entry = probeCache[url],
-              Date().timeIntervalSince(entry.date) < cacheTTL else { return nil }
-        return entry.value
-    }
-
-    private static func storeProbe(for url: String, exists: Bool) {
-        cacheLock.lock(); defer { cacheLock.unlock() }
-        probeCache[url] = (exists, Date())
-    }
-
-    private static func storeGithubAssets(for api: String, urls: [String]) {
-        cacheLock.lock(); defer { cacheLock.unlock() }
-        githubAssetsCache[api] = (urls, Date())
+        Task { await cacheStore.clear() }
     }
 
     // MARK: - URL helpers
@@ -145,7 +165,7 @@ enum SourceService {
     /// Derives likely sibling .tipa filenames when the repo publishes an .ipa
     /// whose name differs from the .tipa asset (e.g. App-1.0-unsigned.ipa vs App-1.0.tipa).
     private static func siblingTipaVariants(_ urlString: String) -> [String] {
-        guard var components = URLComponents(string: urlString),
+        guard let components = URLComponents(string: urlString),
               let path = components.path as String? else { return [] }
         let nsPath = path as NSString
         guard nsPath.pathExtension.lowercased() == "ipa" else { return [] }
@@ -182,23 +202,14 @@ enum SourceService {
     /// Lists real .tipa asset URLs from a GitHub release (cached 15 min).
     /// Handles repos whose .tipa filename does not follow the .ipa filename.
     private static func githubTipaAssets(api: String) async -> [String] {
-        cacheLock.lock()
-        if let cached = githubAssetsCache[api],
-           Date().timeIntervalSince(cached.date) < githubCacheTTL {
-            cacheLock.unlock()
-            return cached.urls
-        }
-        if let inflight = githubAssetsInflight[api] {
-            cacheLock.unlock()
+        if let cached = await cacheStore.githubAssets(for: api) { return cached }
+        if let inflight = await cacheStore.inflightGithubTask(for: api) {
             return await inflight.value
         }
         let task = Task { await fetchGithubTipaAssets(api: api) }
-        githubAssetsInflight[api] = task
-        cacheLock.unlock()
+        await cacheStore.setInflightGithubTask(task, for: api)
         let urls = await task.value
-        cacheLock.lock()
-        githubAssetsInflight.removeValue(forKey: api)
-        cacheLock.unlock()
+        await cacheStore.clearInflightGithubTask(for: api)
         return urls
     }
 
@@ -218,7 +229,7 @@ enum SourceService {
         }
         let urls = assets.compactMap { $0["browser_download_url"] as? String }
             .filter { pathExtension(of: $0) == "tipa" }
-        storeGithubAssets(for: api, urls: urls)
+        await cacheStore.setGithubAssets(urls, for: api)
         return urls
     }
 
@@ -295,7 +306,7 @@ enum SourceService {
         let normalized = normalizeURL(urlString)
         guard let url = URL(string: normalized),
               (url.scheme == "https" || url.scheme == "http") else { return false }
-        if let cached = cachedProbe(for: normalized) { return cached }
+        if let cached = await cacheStore.probe(for: normalized) { return cached }
 
         var request = URLRequest(url: url)
         request.httpMethod = "HEAD"
@@ -308,12 +319,12 @@ enum SourceService {
                 return await rangeProbe(url, normalized: normalized)
             }
             if (200...299).contains(http.statusCode) || http.statusCode == 416 {
-                storeProbe(for: normalized, exists: true)
+                await cacheStore.setProbe(true, for: normalized)
                 return true
             }
             // Only definitive statuses are cached as "missing".
             if http.statusCode == 404 || http.statusCode == 410 {
-                storeProbe(for: normalized, exists: false)
+                await cacheStore.setProbe(false, for: normalized)
                 return false
             }
             return await rangeProbe(url, normalized: normalized)
@@ -336,11 +347,11 @@ enum SourceService {
                 if http.statusCode != 416 {
                     for try await _ in bytes { break }
                 }
-                storeProbe(for: normalized, exists: true)
+                await cacheStore.setProbe(true, for: normalized)
                 return true
             }
             if http.statusCode == 404 || http.statusCode == 410 || http.statusCode == 403 {
-                storeProbe(for: normalized, exists: false)
+                await cacheStore.setProbe(false, for: normalized)
             }
             return false
         } catch {
@@ -378,26 +389,26 @@ enum SourceService {
         // when two sources share a primary URL but declare different .tipa fields.
         let key = order.map { "\($0.0)|\($0.1.rawValue)" }.joined(separator: ";;")
             + "|\(preferTIPA ? "tipa" : "ipa")"
-        if let cached = cachedResolution(for: key) {
+        if let cached = await cacheStore.resolution(for: key) {
             return (cached.url, cached.format)
         }
 
         for (url, format) in order {
             if await urlExists(url) {
-                storeResolution(for: key, url: url, format: format)
+                await cacheStore.setResolution(url, format: format, for: key)
                 return (url, format)
             }
         }
 
         // No server confirmed any candidate; keep the declared URL as a last resort.
         if let fallback = order.first {
-            storeResolution(for: key, url: fallback.0, format: fallback.1)
+            await cacheStore.setResolution(fallback.0, format: fallback.1, for: key)
             return fallback
         }
         let primary = version.downloadURL
         if !primary.isEmpty {
             let format: PackageFormat = pathExtension(of: primary) == "tipa" ? .tipa : .ipa
-            storeResolution(for: key, url: primary, format: format)
+            await cacheStore.setResolution(primary, format: format, for: key)
             return (primary, format)
         }
         return nil

@@ -271,7 +271,7 @@ struct InstalledView: View {
                     .lineLimit(1)
                 Text(app.id)
                     .font(.caption2)
-                    .foregroundStyle(.tertiaryLabel)
+                    .foregroundStyle(Color(.tertiaryLabel))
                     .lineLimit(1)
             }
             .contextMenu {

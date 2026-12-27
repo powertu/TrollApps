@@ -464,7 +464,8 @@ struct QueueItem: Identifiable, Equatable, Hashable {
          bundleIdentifier: String? = nil,
          downloadURL: String? = nil,
          fallbackDownloadURL: String? = nil,
-         format: PackageFormat? = nil) {
+         format: PackageFormat? = nil,
+         phase: QueuePhase = .waiting) {
         self.id = id
         self.action = action
         self.name = name
@@ -473,6 +474,7 @@ struct QueueItem: Identifiable, Equatable, Hashable {
         self.downloadURL = downloadURL
         self.fallbackDownloadURL = fallbackDownloadURL
         self.format = format
+        self.phase = phase
     }
 }
 

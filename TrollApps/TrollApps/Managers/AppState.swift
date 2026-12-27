@@ -135,7 +135,7 @@ final class AppState: ObservableObject {
                   let version = match.latestVersion,
                   !version.version.isEmpty,
                   VersionCompare.isNewer(version.version, than: app.version),
-                  let resolved = resolvedURL(for: version),
+                  resolvedURL(for: version) != nil,
                   let format = resolvedFormat(for: version) else { continue }
             result.append(UpdateCandidate(bundleIdentifier: app.id,
                                           installedVersion: app.version,
