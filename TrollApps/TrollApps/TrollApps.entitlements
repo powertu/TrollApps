@@ -12,6 +12,17 @@
 	<array>
 		<string>/</string>
 	</array>
+	<!-- Required by platform-application: CoreImage/CoreUI GPU + IOSurface access
+	     (keyboard candidate bar, SF Symbols). Without these, CI::GLContext::init()
+	     dereferences NULL when a UITextField becomes first responder on iOS 16.
+	     Same exception list as TrollStore/entitlements.plist. -->
+	<key>com.apple.security.exception.iokit-user-client-class</key>
+	<array>
+		<string>AGXDeviceUserClient</string>
+		<string>IOSurfaceRootUserClient</string>
+		<string>IOGPU</string>
+		<string>IOGPUMetalDeviceUserClient</string>
+	</array>
 	<key>com.apple.private.MobileContainerManager.allowed</key>
 	<true/>
 	<key>com.apple.private.security.container-manager</key>

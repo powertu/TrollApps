@@ -40,24 +40,60 @@
 | 4 | `Dictionary(uniqueKeysWithValues:)` 遇到重复 key 直接 `fatalError`；`sourceURLs` 来自旧版 UserDefaults 可能含重复地址 | 刷新、已安装页渲染 | 改为带去重的安全构造；`AppState.init()` 与 `addSource()` 对源地址去重 |
 | 5 | `AppRow` 中 `NavigationLink` 依赖 `List` cell 复用与 `.buttonStyle(.plain)` | 搜索结果滚动/点击 | `NavigationLink` 改为 `LazyVStack` 卡片内布局，并限制截图数量为 6 张以降低 iOS 16 `AsyncImage` 内存压力 |
 
-## 3.2.3 定位到 3.2 静默安装引入的真正根因
+## 3.2.4 崩溃日志实证：IOKit GPU 用户客户端例外权限缺失（最终根因）
 
-3.2.2 已移除全部 `List`/`Form`/`.searchable`/`safeAreaInset`，闪退仍存在，说明崩溃并不来自 SwiftUI 列表 diff。对照「3.2 静默安装成功后开始闪退」，3.2 唯一在**应用整个生命周期持续生效**的改动是新增 `SpringBoardFoundation.tbd` 静态链接：
+用户提供的真机崩溃日志 `TrollApps-2026-12-27-110756.ips`（iPhone 14,5 / iOS 16.1 / 3.2.3 build 323）显示：
+
+```
+Exception Type: EXC_BAD_ACCESS (SIGSEGV), KERN_INVALID_ADDRESS at 0x0000000000000000
+Thread 0 Crashed (com.apple.main-thread):
+  0  ???                     +0        <-- 空函数指针调用
+  1  CoreImage               CI::GLContext::GLContext(...)
+  3  CoreImage               +[CIContext(Internal) internalContextWithEAGLContext:options:]
+  5  CoreImage               +[CIContext contextWithOptions:]
+  6  CoreUI                  __38+[CUIShapeEffectStack sharedCIContext]_block_invoke
+  9  CoreUI                  +[CUIShapeEffectStack sharedCIContext]
+ 10  CoreUI                  -[CUICatalog imageByStylingImage:stylePresetName:...]
+ 11  UIKitCore               -[UIImage _imageWithStylePresets:tintColor:traitCollection:]
+ 26  UIKitCore               -[UIImageView setImage:]
+ 30  TextInputUI             -[TUICandidateArrowButton layoutSubviews]
+ 42  UIKitCore               -[UIKeyboardCandidateController loadCandidateBar]
+ 55  UIKitCore               -[UITextField becomeFirstResponder]
+ ...
+ 86  SwiftUI                 (UIApplicationMain)
+```
+
+结论：**崩溃完全发生在系统键盘候选栏（中文输入法候选词箭头按钮）渲染 SF Symbol 时，CoreUI 需要创建 CoreImage EAGL GPU 上下文，`CI::GLContext::init()` 因拿不到 GPU/IOSurface 用户客户端而解引用空指针**。与 SwiftUI 的 `List`/`Form`/`.searchable`/重复 ID 无关，这也解释了为什么 3.2.1/3.2.2 的列表重构无效。
+
+与用户提供的「从静默安装成功开始出现闪退」时间线完全吻合：
+- 3.2（commit `9134415`）首次在构建工作流中用 `ldid -S TrollApps/TrollApps/TrollApps.entitlements` 注入 `platform-application` + `com.apple.private.security.no-sandbox` 等权限，静默安装由此生效，同时也**首次让应用进入 platform-application 沙箱模式**。
+- TrollStore 官方 README 明确说明：`platform-application` 会使沙箱某些部分变得更严格，必须为要访问的每个 IOKit user client class 添加例外权限。
+- 对照 TrollStore 官方 `TrollStore/entitlements.plist`，其中带有：
+  ```xml
+  <key>com.apple.security.exception.iokit-user-client-class</key>
+  <array>
+      <string>AGXDeviceUserClient</string>
+      <string>IOSurfaceRootUserClient</string>
+  </array>
+  ```
+  而上游 `TheResonanceTeam/TrollApps/entitlements.plist` 与本工程 3.2～3.2.3 的 entitlements **恰好漏掉了这一项**，因此上游原仓库同样在 iOS 16 输入文本时闪退。
+
+修复：在 `TrollApps/TrollApps/TrollApps.entitlements` 中补回 `com.apple.security.exception.iokit-user-client-class`，包含 `AGXDeviceUserClient`、`IOSurfaceRootUserClient`（TrollStore 官方两项）以及旧设备的 `IOGPU`、`IOGPUMetalDeviceUserClient`。`persona-mgmt`、`platform-application`、`no-sandbox` 等静默安装必需权限全部保留，构建时仍由 `ldid -S` 写入 Mach-O，不经 Apple 签名。
+
+## 3.2.3 排除项：SpringBoardFoundation 静态链接
+
+3.2.2 已移除全部 `List`/`Form`/`.searchable`/`safeAreaInset`，闪退仍存在，说明崩溃并不来自 SwiftUI 列表 diff。对照「3.2 静默安装成功后开始闪退」，3.2 另一项在应用整个生命周期持续生效的改动是新增 `SpringBoardFoundation.tbd` 静态链接：
 
 - 实测已编译 Mach-O 的 `LC_LOAD_DYLIB` 首项即 `/System/Library/PrivateFrameworks/SpringBoardFoundation.framework/SpringBoardFoundation` —— 每次启动就加载 SpringBoard 专属私有框架。
-- 该框架带有 SpringBoard 环境假设的初始化逻辑，加载到普通 UIKit 进程后会干扰 iOS 16 的文本输入 / 键盘 / 搜索子系统；上游原仓库同样静态链接它，因此上游在 iOS 16 上也有「部分界面闪退」。
-- 3.2 的 entitlements 与上游 `entitlements.plist` 逐项一致，是静默安装的必要条件，保持不变。
-
-修复：
-1. 从 Xcode 工程移除 `SpringBoardFoundation.tbd` 的 `Frameworks` 链接与 `LIBRARY_SEARCH_PATHS`，桥接头文件删除 `@interface SBFApplication`，消除 `LC_LOAD_DYLIB`。
-2. `TATrollStoreHelperPath()` 改为优先 `/Applications/TrollStore.app/trollstorehelper` → LaunchServices 枚举 → 持久化 helper；仅当全部未命中时才 `dlopen` SpringBoardFoundation 并用 `NSInvocation` 动态调用 `initWithApplicationBundleIdentifier:`，保证静默安装不受影响且常规启动绝不加载该私有框架。
+- 3.2.3 从工程移除该静态链接，桥接头删除 `@interface SBFApplication`，改为按需 `dlopen` + `NSInvocation` 动态调用，常规启动不再加载该私有框架，静默安装链路不受影响。
+- 3.2.4 的崩溃日志进一步证实：真正的崩溃点是缺少 IOKit 例外权限，而非该框架。
 
 ## 如何找到对应崩溃日志（关键字）
 
 1. 设备「设置 → 隐私与安全性 → 分析与改进 → 分析数据」。
 2. 只取文件名以 **`TrollApps-`** 开头、以 **`.ips`** 结尾的条目（例如 `TrollApps-2026-12-27_103000.ips`）；忽略 `JetsamEvent-`（内存不足）、`Symptom-`、`Analytics-`、`SysDiagnose` 等。
 3. 打开后重点看 `Exception Type`、`Exception Subtype`、`Termination Reason`、`Triggered by Thread` 与 `Thread 0 Crashed` 前 30 行。
-4. 检索关键字：`SpringBoardFoundation`、`SBFApplication`、`dlopen`、`TASpawnRoot`、`posix_spawn`、`TAAllInstalledBundleURLs`、`_applicationIconImageForBundleIdentifier`、`NSInternalInconsistencyException`、`EXC_BAD_ACCESS`、`SIGABRT`、`CODESIGNING`、`SwiftUI`、`UICollectionView`、`UIKeyboard`、`UIPresentationController`。
+4. 检索关键字：`CI::GLContext`、`CUIShapeEffectStack`、`CIContext contextWithOptions`、`TUICandidateArrowButton`、`UIKeyboardCandidateController`、`TextInputUI`、`_imageWithStylePresets`、`EXC_BAD_ACCESS`、`SIGSEGV`、`SpringBoardFoundation`、`SBFApplication`、`dlopen`、`TASpawnRoot`、`posix_spawn`、`TAAllInstalledBundleURLs`、`NSInternalInconsistencyException`、`SIGABRT`、`CODESIGNING`、`SwiftUI`、`UICollectionView`、`UIKeyboard`、`UIPresentationController`。
 
 ## 兼容性说明
 

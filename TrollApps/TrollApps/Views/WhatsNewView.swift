@@ -11,6 +11,10 @@ struct WhatsNewView: View {
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
+                    section("3.2.4 输入订阅源 / 搜索闪退最终修复") {
+                        Label("补回 TrollStore 官方所需的 GPU / IOSurface IOKit 例外权限，修复键盘候选栏渲染时 CoreImage 空指针崩溃", systemImage: "checkmark.shield")
+                        Label("保留全部静默安装 entitlements 与 .tipa 输出格式", systemImage: "bolt.fill")
+                    }
                     section("3.2.3 静默安装引入的闪退根因修复") {
                         Label("移除启动时对 SpringBoardFoundation 私有框架的静态链接，避免其干扰 iOS 16 的文本输入与搜索界面", systemImage: "checkmark.shield")
                         Label("保留 TrollStore entitlements 与静默安装链路：优先标准路径 /Applications/TrollStore.app，SBFApplication 降级为按需动态加载", systemImage: "bolt.fill")
