@@ -265,7 +265,7 @@ private final class DownloadDelegate: NSObject, URLSessionDownloadDelegate {
                 try FileManager.default.removeItem(at: destination)
             }
             try FileManager.default.moveItem(at: location, to: destination)
-            let total = max(downloadTask.countOfBytesReceived, downloadTask.countOfBytesExpectedToWrite)
+            let total = max(downloadTask.countOfBytesReceived, downloadTask.countOfBytesExpectedToReceive)
             emit(DownloadProgress(fraction: 1,
                                   downloaded: downloadTask.countOfBytesReceived,
                                   total: total,
@@ -478,7 +478,7 @@ private final class SegmentDelegate: NSObject, URLSessionDownloadDelegate {
             try FileManager.default.moveItem(at: location, to: partURL)
             tracker.report(index: index,
                            written: downloadTask.countOfBytesReceived,
-                           expected: downloadTask.countOfBytesExpectedToWrite)
+                           expected: downloadTask.countOfBytesExpectedToReceive)
             tracker.finish(index: index, location: partURL, error: nil)
         } catch {
             tracker.finish(index: index, location: nil, error: error)
