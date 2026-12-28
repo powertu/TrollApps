@@ -52,8 +52,15 @@ jobs:
           # No Apple certificate or provisioning profile is used. ldid only embeds
           # the entitlements plist required by TrollStore's root helper (same as
           # upstream build.command), enabling silent posix_spawn root installs.
-          brew install ldid
-          ldid -S"TrollApps/TrollApps/TrollApps.entitlements" "build/Payload/TrollApps.app/TrollApps"
+          # Avoid upgrading preinstalled Homebrew formulae on the runner:
+          # upgrading openssl@3 can make `brew link` fail and waste ~12 min.
+          HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_UPGRADE=1 brew install ldid || true
+          LDID="$(command -v ldid || true)"
+          if [ -z "$LDID" ]; then
+            LDID="$(ls /usr/local/Cellar/ldid/*/bin/ldid /opt/homebrew/Cellar/ldid/*/bin/ldid 2>/dev/null | tail -1 || true)"
+          fi
+          test -n "$LDID" || { echo "ldid not found"; exit 1; }
+          "$LDID" -S"TrollApps/TrollApps/TrollApps.entitlements" "build/Payload/TrollApps.app/TrollApps"
 
           cd build
           zip -qry TrollApps-unsigned.tipa Payload
