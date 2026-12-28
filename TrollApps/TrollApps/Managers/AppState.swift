@@ -96,7 +96,7 @@ final class AppState: ObservableObject {
     private var isInitializing = true
 
     var appVersion: String {
-        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "3.7.1"
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "3.7.2"
     }
 
     init() {
@@ -395,51 +395,23 @@ final class AppState: ObservableObject {
 
         let urls = sourceURLs
         let previous = sources
-        let results = await fetchSourcesBounded(urls)
-
-        var fetched: [String: Repo] = [:]
-        for (url, repo) in results {
-            if let repo = repo { fetched[url] = repo }
-        }
-        // Preserve original source order without trapping on duplicate URLs.
         var seen = Set<String>()
-        sources = urls.compactMap { url in
-            guard seen.insert(url).inserted else { return nil }
-            let repo = fetched[url]
-                ?? previous.first(where: { $0.url == url })?.repo
-                ?? Repo(name: SourceService.displayHost(for: url), apps: [])
-            return SourceEntry(url: url, repo: repo)
+        var updated: [SourceEntry] = []
+        updated.reserveCapacity(urls.count)
+        for url in urls {
+            guard seen.insert(url).inserted else { continue }
+            let repo: Repo
+            if let fetched = try? await SourceService.fetchSourceRaw(url: url) {
+                repo = fetched
+            } else {
+                repo = previous.first(where: { $0.url == url })?.repo
+                    ?? Repo(name: SourceService.displayHost(for: url), apps: [])
+            }
+            updated.append(SourceEntry(url: url, repo: repo))
+            // Publish incrementally so the first source appears immediately.
+            sources = updated
         }
         lastRefresh = Date()
-    }
-
-    /// Bounded parallel source fetch without Swift `TaskGroup`.
-    ///
-    /// iOS 16.1 ships the Swift 5.7 concurrency runtime, where a child task
-    /// completing around `withTaskGroup` iteration/cancellation can abort in
-    /// `swift::TaskGroup::offer` (`std::mutex::lock` -> `std::terminate`).
-    /// Detached tasks that are explicitly awaited in small batches avoid the
-    /// task group status mutex entirely while still capping concurrency.
-    private func fetchSourcesBounded(_ urls: [String]) async -> [(String, Repo?)] {
-        guard !urls.isEmpty else { return [] }
-        let batchSize = 3
-        var collected: [(String, Repo?)] = []
-        collected.reserveCapacity(urls.count)
-        var cursor = 0
-        while cursor < urls.count {
-            let end = min(cursor + batchSize, urls.count)
-            let tasks: [Task<(String, Repo?), Never>] = urls[cursor..<end].map { url in
-                Task.detached(priority: .utility) {
-                    do { return (url, try await SourceService.fetchSourceRaw(url: url)) }
-                    catch { return (url, nil) }
-                }
-            }
-            for task in tasks {
-                collected.append(await task.value)
-            }
-            cursor = end
-        }
-        return collected
     }
 
     /// Parses one or many source addresses: JSON URLs, GitHub repository /

@@ -111,12 +111,32 @@ swift::AsyncTask::completeFuture(swift::AsyncContext*)
 - `RootView` 首启刷新改为脱离视图任务生命周期的 `Task.detached`，避免 SwiftUI 在 tab / sheet 变化时取消刷新触发任务组收尾竞态。
 - 源 JSON 快照落盘由 `Task.detached` 改为 `DispatchQueue.global(qos: .utility)`，降低并发运行时的任务数量。
 
+## 3.7.2 修复 iOS 16.1 String 悬垂导致的 EXC_BAD_ACCESS
+
+崩溃日志 `TrollApps-2026-12-28-221242.ips`（3.7.1 / build 371，iPhone OS 16.1 20B82，启动约 4.3 秒后）：
+
+```
+Exception Type: EXC_BAD_ACCESS (SIGSEGV), KERN_INVALID_ADDRESS at 0x0000000000000018
+Triggered by Thread: 0
+_StringObject.getSharedUTF8Start()
+_StringGutsSlice._fastNFCCheck(_:_:)
+_StringGutsSlice._normalizedHash(into:)
+specialized __RawDictionaryStorage.find<A>(_)
+AppState.refresh()
+```
+
+3.7.1 虽然去掉了 `withTaskGroup`，但仍用 `Task.detached` 并发抓取软件源并让 `(String, Repo?)` 元组跨任务边界返回。iOS 16.1 的 Swift 5.7 运行时在处理跨并发任务边界的 `String` 引用计数时存在内存损坏，导致主线程随后用 `url` 作为字典键时读到已释放的 `_StringObject`。
+
+修复（3.7.2）：
+- `AppState.refresh()` 改为**顺序 `async/await`**，不再创建子任务，也不再将 URL 字符串跨任务返回；改为逐源增量发布 `sources`。
+- `SourceService.resolveVersions()` 改为顺序执行；`CacheStore.schedulePersist()` 改为纯 GCD 延迟落盘（带写代次校验），不再把含字符串键的 `Snapshot` 放进 `Task`。
+
 ## 如何找到对应崩溃日志（关键字）
 
 1. 设备「设置 → 隐私与安全性 → 分析与改进 → 分析数据」。
 2. 只取文件名以 **`TrollApps-`** 开头、以 **`.ips`** 结尾的条目（例如 `TrollApps-2026-12-27_103000.ips`）；忽略 `JetsamEvent-`（内存不足）、`Symptom-`、`Analytics-`、`SysDiagnose` 等。
 3. 打开后重点看 `Exception Type`、`Exception Subtype`、`Termination Reason`、`Triggered by Thread` 与 `Thread 0 Crashed` 前 30 行。
-4. 检索关键字：`CI::GLContext`、`CUIShapeEffectStack`、`CIContext contextWithOptions`、`TUICandidateArrowButton`、`UIKeyboardCandidateController`、`TextInputUI`、`_imageWithStylePresets`、`EXC_BAD_ACCESS`、`SIGSEGV`、`SpringBoardFoundation`、`SBFApplication`、`dlopen`、`TASpawnRoot`、`posix_spawn`、`TAAllInstalledBundleURLs`、`NSInternalInconsistencyException`、`SIGABRT`、`TaskGroup::offer`、`mutex::lock`、`__throw_system_error`、`CODESIGNING`、`SwiftUI`、`UICollectionView`、`UIKeyboard`、`UIPresentationController`。
+4. 检索关键字：`CI::GLContext`、`CUIShapeEffectStack`、`CIContext contextWithOptions`、`TUICandidateArrowButton`、`UIKeyboardCandidateController`、`TextInputUI`、`_imageWithStylePresets`、`EXC_BAD_ACCESS`、`SIGSEGV`、`SpringBoardFoundation`、`SBFApplication`、`dlopen`、`TASpawnRoot`、`posix_spawn`、`TAAllInstalledBundleURLs`、`NSInternalInconsistencyException`、`SIGABRT`、`TaskGroup::offer`、`mutex::lock`、`__throw_system_error`、`_StringObject.getSharedUTF8Start`、`_StringGutsSlice._normalizedHash`、`__RawDictionaryStorage.find`、`EXC_BAD_ACCESS`、`CODESIGNING`、`SwiftUI`、`UICollectionView`、`UIKeyboard`、`UIPresentationController`。
 
 ## 兼容性说明
 

@@ -11,6 +11,11 @@ struct WhatsNewView: View {
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
+                    section("3.7.2 修复 iOS 16.1 字符串内存损坏闪退") {
+                        Label("彻底移除软件源刷新中的子任务并发：改为顺序 async/await，字符串不再跨并发任务边界传递，消除 String 缓冲悬垂导致的 EXC_BAD_ACCESS", systemImage: "exclamationmark.octagon")
+                        Label("缓存快照落盘与 TIPA 解析也改为纯 GCD / 顺序执行，避免 Swift 5.7 并发运行时的内存竞态", systemImage: "checkmark.shield")
+                        Label("软件源逐源增量展示，首源加载完成即刻呈现", systemImage: "shippingbox")
+                    }
                     section("3.7.1 修复 iOS 16.1 启动后闪退") {
                         Label("彻底移除 Swift withTaskGroup：iOS 16.1 的 Swift 5.7 并发运行时在任务组收尾时会在 TaskGroup::offer 触发互斥锁异常并 abort", systemImage: "exclamationmark.octagon")
                         Label("软件源刷新改为显式等待的有界并发任务（批量 3 路），启动刷新脱离视图任务生命周期，避免被 SwiftUI 取消打断", systemImage: "arrow.triangle.2.circlepath")

@@ -46,7 +46,10 @@ enum SourceService {
         private var githubRateLimited = false
         private var githubRepoAPIBudget = 40
         private var githubRepoRateLimited = false
-        private var persistTask: Task<Void, Never>?
+        private var persistScheduled = false
+        private var persistGeneration = 0
+        private static let persistLock = NSLock()
+        private static var writeGeneration = 0
 
         private let snapshotURL: URL? = {
             guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
@@ -76,8 +79,11 @@ enum SourceService {
             githubRateLimited = false
             githubRepoAPIBudget = 40
             githubRepoRateLimited = false
-            persistTask?.cancel()
-            persistTask = nil
+            persistGeneration += 1
+            Self.persistLock.lock()
+            Self.writeGeneration += 1
+            Self.persistLock.unlock()
+            persistScheduled = false
             if let url = snapshotURL {
                 try? FileManager.default.removeItem(at: url)
             }
@@ -165,22 +171,31 @@ enum SourceService {
         }
 
         private func schedulePersist() {
-            guard persistTask == nil, let url = snapshotURL else { return }
+            guard !persistScheduled, let url = snapshotURL else { return }
+            persistScheduled = true
+            let generation = persistGeneration
             let snapshot = Snapshot(resolutions: resolutions, probes: probes,
                                     githubAssets: githubAssets, etags: etags)
-            persistTask = Task { [weak self] in
-                try? await Task.sleep(nanoseconds: 1_500_000_000)
-                guard let self = self else { return }
-                await self.flush(snapshot: snapshot, to: url)
-                await self.clearPersistTask()
+            Self.persistLock.lock()
+            let writeToken = Self.writeGeneration
+            Self.persistLock.unlock()
+            // Pure GCD write: keep String-keyed snapshot data out of child tasks
+            // on iOS 16.1, whose Swift 5.7 runtime can corrupt String storage.
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1.5) {
+                Self.persistLock.lock()
+                let stillCurrent = writeToken == Self.writeGeneration
+                Self.persistLock.unlock()
+                if stillCurrent { Self.flush(snapshot: snapshot, to: url) }
+                Task { [weak self] in await self?.clearPersistScheduled(generation: generation) }
             }
         }
 
-        private func clearPersistTask() {
-            persistTask = nil
+        private func clearPersistScheduled(generation: Int) {
+            guard persistGeneration == generation else { return }
+            persistScheduled = false
         }
 
-        private func flush(snapshot: Snapshot, to url: URL) {
+        private static func flush(snapshot: Snapshot, to url: URL) {
             guard let data = try? JSONEncoder().encode(snapshot) else { return }
             let folder = url.deletingLastPathComponent()
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -580,32 +595,15 @@ enum SourceService {
         guard !jobs.isEmpty else { return apps }
 
         var resolved = apps
-        let maxConcurrent = 4
-        var cursor = 0
-        while cursor < jobs.count, Date() < deadline {
-            let end = min(cursor + maxConcurrent, jobs.count)
-            let batch = Array(jobs[cursor..<end])
-            // Avoid withTaskGroup on iOS 16.x: its Swift 5.7 runtime can abort
-            // in TaskGroup::offer when a child finishes around group teardown.
-            let tasks: [Task<(Int, (String, PackageFormat)?), Never>] = batch.enumerated().map { offset, job in
-                Task.detached(priority: .utility) {
-                    let value = await resolvePreferredURL(for: job.version, preferTIPA: preferTIPA)
-                    return (offset, value)
-                }
-            }
-            var collected: [Int: (String, PackageFormat)] = [:]
-            for task in tasks {
-                let (offset, value) = await task.value
-                if let value = value { collected[offset] = value }
-            }
-            for (offset, job) in batch.enumerated() {
-                guard let resolution = collected[offset] else { continue }
-                guard job.appIndex < resolved.count,
-                      job.versionIndex < resolved[job.appIndex].versions.count else { continue }
-                resolved[job.appIndex].versions[job.versionIndex].preferredDownloadURL = resolution.0
-                resolved[job.appIndex].versions[job.versionIndex].resolvedFormat = resolution.1
-            }
-            cursor = end
+        // Sequential on purpose: iOS 16.1's Swift 5.7 runtime can corrupt
+        // String storage when values cross child-task boundaries.
+        for job in jobs where Date() < deadline {
+            let value = await resolvePreferredURL(for: job.version, preferTIPA: preferTIPA)
+            guard let resolution = value else { continue }
+            guard job.appIndex < resolved.count,
+                  job.versionIndex < resolved[job.appIndex].versions.count else { continue }
+            resolved[job.appIndex].versions[job.versionIndex].preferredDownloadURL = resolution.0
+            resolved[job.appIndex].versions[job.versionIndex].resolvedFormat = resolution.1
         }
         return resolved
     }
