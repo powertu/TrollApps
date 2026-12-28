@@ -88,12 +88,35 @@ Thread 0 Crashed (com.apple.main-thread):
 - 3.2.3 从工程移除该静态链接，桥接头删除 `@interface SBFApplication`，改为按需 `dlopen` + `NSInvocation` 动态调用，常规启动不再加载该私有框架，静默安装链路不受影响。
 - 3.2.4 的崩溃日志进一步证实：真正的崩溃点是缺少 IOKit 例外权限，而非该框架。
 
+## 3.7.1 修复 iOS 16.1 启动数秒后 SIGABRT（TaskGroup::offer）
+
+崩溃日志 `TrollApps-2026-12-28-215713.ips`（3.7.0 / build 370，iPhone OS 16.1 20B82）：
+
+```
+Exception Type: EXC_CRASH (SIGABRT), abort() called
+Triggered by Thread: 4
+std::__1::__throw_system_error(int, char const*)
+std::__1::mutex::lock()
+swift::TaskGroup::offer(swift::AsyncTask*, swift::AsyncContext*)
+swift::AsyncTask::completeFuture(swift::AsyncContext*)
+```
+
+同时 Thread 1 停留在 `SourceService.fetchSourceRaw(url:)` 的快照写入，Thread 0 正处于 SwiftUI AttributeGraph 更新——即启动后软件源并发刷新即将完成、任务组收尾的瞬间。
+
+根因：iOS 16.1 搭载 Swift 5.7 并发运行时，`withTaskGroup` 在子任务收尾或任务组被取消时存在竞态，子任务调用 `TaskGroup::offer` 时对已销毁/损坏的组内互斥锁加锁，抛出 `std::system_error` 导致 `std::terminate` → `abort`。旧表第 6 项曾用 `withTaskGroup` 替代 DispatchGroup，在 iOS 16.1 上反而引入了这一崩溃。
+
+修复（3.7.1）：
+- `AppState.refresh()`：移除 `withTaskGroup` 与「迭代中动态 addTask」，改为**每批 3 路的 `Task.detached` + 显式 `await task.value`** 有界并发，全程不存在任务组对象。
+- `SourceService.resolveVersions()`：同样改为每批 4 路 detached 任务显式等待。
+- `RootView` 首启刷新改为脱离视图任务生命周期的 `Task.detached`，避免 SwiftUI 在 tab / sheet 变化时取消刷新触发任务组收尾竞态。
+- 源 JSON 快照落盘由 `Task.detached` 改为 `DispatchQueue.global(qos: .utility)`，降低并发运行时的任务数量。
+
 ## 如何找到对应崩溃日志（关键字）
 
 1. 设备「设置 → 隐私与安全性 → 分析与改进 → 分析数据」。
 2. 只取文件名以 **`TrollApps-`** 开头、以 **`.ips`** 结尾的条目（例如 `TrollApps-2026-12-27_103000.ips`）；忽略 `JetsamEvent-`（内存不足）、`Symptom-`、`Analytics-`、`SysDiagnose` 等。
 3. 打开后重点看 `Exception Type`、`Exception Subtype`、`Termination Reason`、`Triggered by Thread` 与 `Thread 0 Crashed` 前 30 行。
-4. 检索关键字：`CI::GLContext`、`CUIShapeEffectStack`、`CIContext contextWithOptions`、`TUICandidateArrowButton`、`UIKeyboardCandidateController`、`TextInputUI`、`_imageWithStylePresets`、`EXC_BAD_ACCESS`、`SIGSEGV`、`SpringBoardFoundation`、`SBFApplication`、`dlopen`、`TASpawnRoot`、`posix_spawn`、`TAAllInstalledBundleURLs`、`NSInternalInconsistencyException`、`SIGABRT`、`CODESIGNING`、`SwiftUI`、`UICollectionView`、`UIKeyboard`、`UIPresentationController`。
+4. 检索关键字：`CI::GLContext`、`CUIShapeEffectStack`、`CIContext contextWithOptions`、`TUICandidateArrowButton`、`UIKeyboardCandidateController`、`TextInputUI`、`_imageWithStylePresets`、`EXC_BAD_ACCESS`、`SIGSEGV`、`SpringBoardFoundation`、`SBFApplication`、`dlopen`、`TASpawnRoot`、`posix_spawn`、`TAAllInstalledBundleURLs`、`NSInternalInconsistencyException`、`SIGABRT`、`TaskGroup::offer`、`mutex::lock`、`__throw_system_error`、`CODESIGNING`、`SwiftUI`、`UICollectionView`、`UIKeyboard`、`UIPresentationController`。
 
 ## 兼容性说明
 

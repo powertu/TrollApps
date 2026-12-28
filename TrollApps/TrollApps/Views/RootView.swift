@@ -50,8 +50,11 @@ struct RootView: View {
             .onChange(of: state.activeSheet) { _ in
                 DispatchQueue.main.async { KeyboardDismiss.hide() }
             }
+            // Detach from the view's task lifetime so SwiftUI tab/sheet
+            // transitions cannot cancel an in-flight source refresh.
             .task {
-                await state.refresh()
+                let appState = state
+                Task.detached(priority: .utility) { await appState.refresh() }
             }
             .onOpenURL { url in
                 handleURL(url)

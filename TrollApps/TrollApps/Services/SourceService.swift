@@ -580,26 +580,26 @@ enum SourceService {
         guard !jobs.isEmpty else { return apps }
 
         var resolved = apps
-        let maxConcurrent = 6
+        let maxConcurrent = 4
         var cursor = 0
         while cursor < jobs.count, Date() < deadline {
             let end = min(cursor + maxConcurrent, jobs.count)
             let batch = Array(jobs[cursor..<end])
-            let results = await withTaskGroup(of: (Int, (String, PackageFormat)?).self) { group in
-                for (offset, job) in batch.enumerated() {
-                    group.addTask {
-                        let value = await resolvePreferredURL(for: job.version, preferTIPA: preferTIPA)
-                        return (offset, value)
-                    }
+            // Avoid withTaskGroup on iOS 16.x: its Swift 5.7 runtime can abort
+            // in TaskGroup::offer when a child finishes around group teardown.
+            let tasks: [Task<(Int, (String, PackageFormat)?), Never>] = batch.enumerated().map { offset, job in
+                Task.detached(priority: .utility) {
+                    let value = await resolvePreferredURL(for: job.version, preferTIPA: preferTIPA)
+                    return (offset, value)
                 }
-                var collected: [Int: (String, PackageFormat)] = [:]
-                for await (offset, value) in group {
-                    if let value = value { collected[offset] = value }
-                }
-                return collected
+            }
+            var collected: [Int: (String, PackageFormat)] = [:]
+            for task in tasks {
+                let (offset, value) = await task.value
+                if let value = value { collected[offset] = value }
             }
             for (offset, job) in batch.enumerated() {
-                guard let resolution = results[offset] else { continue }
+                guard let resolution = collected[offset] else { continue }
                 guard job.appIndex < resolved.count,
                       job.versionIndex < resolved[job.appIndex].versions.count else { continue }
                 resolved[job.appIndex].versions[job.versionIndex].preferredDownloadURL = resolution.0
@@ -910,7 +910,7 @@ enum SourceService {
         // always decodes identically to the original payload.
         if let cacheURL = cacheURL,
            let snapshot = snapshotData ?? (try? JSONEncoder().encode(repo)) {
-            Task.detached(priority: .utility) {
+            DispatchQueue.global(qos: .utility).async {
                 let folder = cacheURL.deletingLastPathComponent()
                 try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 try? snapshot.write(to: cacheURL, options: .atomic)

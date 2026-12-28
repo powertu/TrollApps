@@ -11,6 +11,11 @@ struct WhatsNewView: View {
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
+                    section("3.7.1 修复 iOS 16.1 启动后闪退") {
+                        Label("彻底移除 Swift withTaskGroup：iOS 16.1 的 Swift 5.7 并发运行时在任务组收尾时会在 TaskGroup::offer 触发互斥锁异常并 abort", systemImage: "exclamationmark.octagon")
+                        Label("软件源刷新改为显式等待的有界并发任务（批量 3 路），启动刷新脱离视图任务生命周期，避免被 SwiftUI 取消打断", systemImage: "arrow.triangle.2.circlepath")
+                        Label("源 JSON 快照落盘改用后台串行队列，降低并发运行时压力；TIPA 解析同样去除任务组", systemImage: "checkmark.shield")
+                    }
                     section("3.7.0 应用合并、模糊搜索与队列小横条") {
                         Label("浏览页按 Bundle ID 合并多个软件源收录的同一应用，汇总全部历史版本与图标、截图、描述等元数据", systemImage: "square.stack.3d.down.right")
                         Label("模糊搜索：支持空格分词、缩写子序列、拼写容错与中文关键词，并按相关度排序", systemImage: "magnifyingglass")
