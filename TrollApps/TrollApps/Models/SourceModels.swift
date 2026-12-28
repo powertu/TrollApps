@@ -499,6 +499,10 @@ struct QueueItem: Identifiable, Equatable, Hashable {
     var minOSVersion: String?
     var osSatisfied: Bool?
     var progress: Double = 0
+    var downloadedBytes: Int64 = 0
+    var totalBytes: Int64 = 0
+    var speedBytesPerSecond: Double = 0
+    var retryCount: Int = 0
     var errorMessage: String?
     var phase: QueuePhase = .waiting
     var isQueued: Bool = false

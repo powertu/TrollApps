@@ -4,6 +4,7 @@
 //  ScrollView + LazyVStack instead of List/swipeActions for iOS 16 safety.
 //
 
+import Foundation
 import SwiftUI
 
 struct QueueView: View {
@@ -15,6 +16,10 @@ struct QueueView: View {
 
     private var activeIndex: Int? {
         state.queue.firstIndex { $0.phase == .downloading || $0.phase == .installing }
+    }
+
+    private var totalSpeed: Double {
+        state.queue.reduce(0.0) { $0 + ($1.phase == .downloading ? $1.speedBytesPerSecond : 0) }
     }
 
     private var overallProgress: Double {
@@ -91,6 +96,12 @@ struct QueueView: View {
                                 .foregroundStyle(.secondary)
                         }
                         Spacer()
+                        if totalSpeed > 0 {
+                            Text(DownloadFormat.speed(totalSpeed))
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.celadon)
+                                .monospacedDigit()
+                        }
                         Text("\(Int(overallProgress * 100))%")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.secondary)
@@ -105,17 +116,31 @@ struct QueueView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             } else if !state.queue.isEmpty {
-                Button {
-                    Task { await state.processQueue() }
-                } label: {
-                    Text(finishedCount == state.queue.count
-                         ? "重新处理队列 (\(state.queue.count))"
-                         : "开始静默安装 (\(state.queue.count))")
-                        .font(.headline)
-                        .frame(maxWidth: .infinity)
+                HStack(spacing: 10) {
+                    if state.retryableFailedCount > 0 {
+                        Button {
+                            state.retryFailedQueueItems()
+                        } label: {
+                            Label("重试失败 (\(state.retryableFailedCount))", systemImage: "arrow.clockwise")
+                                .font(.subheadline.weight(.medium))
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.large)
+                        .tint(.celadon)
+                    }
+                    Button {
+                        Task { await state.processQueue() }
+                    } label: {
+                        Text(finishedCount == state.queue.count
+                             ? "重新处理队列 (\(state.queue.count))"
+                             : "开始静默安装 (\(state.queue.count))")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
             }
         }
         .padding(.horizontal, 16)
@@ -184,11 +209,17 @@ struct QueueView: View {
             }
         case .downloading:
             VStack(alignment: .leading, spacing: 4) {
-                HStack {
+                HStack(spacing: 6) {
                     Text("正在下载")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    Spacer()
+                    if item.speedBytesPerSecond > 0 {
+                        Text(DownloadFormat.speed(item.speedBytesPerSecond))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.celadon)
+                            .monospacedDigit()
+                    }
+                    Spacer(minLength: 4)
                     Text("\(Int(min(100, max(0, item.progress))))%")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
@@ -197,6 +228,13 @@ struct QueueView: View {
                 ProgressView(value: min(100, max(0, item.progress)), total: 100)
                     .progressViewStyle(.linear)
                     .animation(.easeOut(duration: 0.15), value: item.progress)
+                if item.downloadedBytes > 0 {
+                    let totalText = item.totalBytes > 0 ? DownloadFormat.bytes(item.totalBytes) : "计算中"
+                    Text("\(DownloadFormat.bytes(item.downloadedBytes)) / \(totalText)")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
             }
         case .installing:
             HStack(spacing: 6) {
@@ -217,15 +255,53 @@ struct QueueView: View {
             }
             .transition(.scale.combined(with: .opacity))
         case .failed:
-            HStack(spacing: 5) {
-                Image(systemName: "exclamationmark.circle.fill")
-                    .foregroundStyle(.orange)
-                    .font(.caption)
-                Text(item.errorMessage ?? "安装失败")
-                    .font(.caption)
-                    .foregroundStyle(.orange)
-                    .lineLimit(2)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 5) {
+                    Image(systemName: "exclamationmark.circle.fill")
+                        .foregroundStyle(.orange)
+                        .font(.caption)
+                    Text(item.errorMessage ?? "安装失败")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .lineLimit(2)
+                }
+                if item.osSatisfied != false && item.downloadURL != nil {
+                    Button {
+                        state.retryQueueItem(item.id)
+                    } label: {
+                        Label(item.retryCount > 0 ? "再次重试" : "重试", systemImage: "arrow.clockwise")
+                            .font(.caption.weight(.medium))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .tint(.celadon)
+                    .disabled(state.isProcessingQueue)
+                }
             }
         }
+    }
+}
+
+private enum DownloadFormat {
+    static func speed(_ bytesPerSecond: Double) -> String {
+        guard bytesPerSecond > 0 else { return "--" }
+        if bytesPerSecond >= 1_000_000 {
+            return String(format: "%.1f MB/s", bytesPerSecond / 1_000_000)
+        }
+        if bytesPerSecond >= 1_000 {
+            return String(format: "%.0f KB/s", bytesPerSecond / 1_000)
+        }
+        return String(format: "%.0f B/s", bytesPerSecond)
+    }
+
+    static func bytes(_ value: Int64) -> String {
+        guard value > 0 else { return "0 B" }
+        if value >= 1_000_000 {
+            return String(format: "%.1f MB", Double(value) / 1_000_000)
+        }
+        if value >= 1_000 {
+            return String(format: "%.0f KB", Double(value) / 1_000)
+        }
+        return "\(value) B"
     }
 }

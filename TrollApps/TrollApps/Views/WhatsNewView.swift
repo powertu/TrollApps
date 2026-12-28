@@ -11,6 +11,12 @@ struct WhatsNewView: View {
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
+                    section("3.6.0 下载速度、加速与失败重试") {
+                        Label("下载队列实时显示下载速度（MB/s / KB/s）、已下载大小与总大小，底部栏显示整体速度", systemImage: "gauge.with.dots.needle.67percent")
+                        Label("多线程加速下载：对支持 Range 的 6 MB 以上安装包启用 4 路并行下载并自动合并，不支持时自动回退单流", systemImage: "bolt.fill")
+                        Label("失败项提供「重试」按钮，底部栏提供「重试失败」一键重试；重试会重新检测 TIPA 与系统版本", systemImage: "arrow.clockwise")
+                        Label("设置中新增「多线程加速下载」开关，可随时关闭", systemImage: "gearshape")
+                    }
                     section("3.5.1 底部导航栏点击修复") {
                         Label("移除根视图的全局点击手势，避免与 iOS 16 原生 UITabBar 争抢触摸事件导致底部 tab 点击无反应", systemImage: "rectangle.bottomthird.inset.filled")
                         Label("键盘收起继续由各页面「收起键盘 / 完成」按钮、滚动下拉、提交与切换 tab 触发", systemImage: "keyboard.chevron.compact.down")

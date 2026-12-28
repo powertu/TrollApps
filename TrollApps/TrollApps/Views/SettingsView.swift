@@ -17,6 +17,10 @@ struct SettingsView: View {
                     Text("仅在加入下载队列后探测 .tipa，缺失时自动回退到 .ipa；同时检测最低系统版本。软件源浏览保持即时响应。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                    Toggle("多线程加速下载", isOn: $state.accelerateDownloads)
+                    Text("对支持 Range 的大安装包使用 4 路并行下载并自动合并；不支持时回退单流，不影响兼容性。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                     Toggle("跳过下载确认", isOn: $state.skipInstallPrompt)
                     Toggle("紧凑软件源视图", isOn: $state.compactSources)
                     Button("立即刷新全部软件源") {

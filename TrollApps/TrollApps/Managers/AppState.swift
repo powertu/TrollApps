@@ -68,6 +68,9 @@ final class AppState: ObservableObject {
     @Published var skipInstallPrompt: Bool {
         didSet { UserDefaults.standard.set(skipInstallPrompt, forKey: "skip_install_prompt") }
     }
+    @Published var accelerateDownloads: Bool {
+        didSet { UserDefaults.standard.set(accelerateDownloads, forKey: "accelerate_downloads") }
+    }
     @Published var compactSources: Bool {
         didSet { UserDefaults.standard.set(compactSources, forKey: "compact_repo_view") }
     }
@@ -108,6 +111,7 @@ final class AppState: ObservableObject {
         sourceURLs = rawSources.filter { seen.insert($0).inserted }
         preferTIPA = defaults.object(forKey: "prefer_tipa") as? Bool ?? true
         skipInstallPrompt = defaults.object(forKey: "skip_install_prompt") as? Bool ?? true
+        accelerateDownloads = defaults.object(forKey: "accelerate_downloads") as? Bool ?? true
         compactSources = defaults.object(forKey: "compact_repo_view") as? Bool ?? false
         appLanguage = defaults.string(forKey: "lang") ?? ""
         activeSheet = defaults.string(forKey: "appVersion") != appVersion ? .whatsNew : nil
@@ -556,7 +560,7 @@ final class AppState: ObservableObject {
         await processQueue()
     }
 
-    func processQueue() async {
+    func processQueue(onlyItemID: UUID? = nil) async {
         guard !isProcessingQueue, !queue.isEmpty else { return }
         isProcessingQueue = true
         activeSheet = .queue
@@ -565,6 +569,10 @@ final class AppState: ObservableObject {
         var index = 0
         while index < queue.count {
             let item = queue[index]
+            if let onlyItemID = onlyItemID, item.id != onlyItemID {
+                index += 1
+                continue
+            }
             // Incompatible OS versions were rejected during queue-only detection.
             if item.osSatisfied == false {
                 index += 1
@@ -585,16 +593,22 @@ final class AppState: ObservableObject {
                 }
                 queue[index].phase = .downloading
                 queue[index].progress = 0
-                let result = await DownloadService.download(item: current) { [weak self] fraction in
+                queue[index].downloadedBytes = 0
+                queue[index].totalBytes = 0
+                queue[index].speedBytesPerSecond = 0
+                queue[index].errorMessage = nil
+                let result = await DownloadService.download(item: current,
+                                                            accelerate: accelerateDownloads) { [weak self] progress in
                     Task { @MainActor in
                         guard let self = self,
                               let pos = self.queue.firstIndex(where: { $0.id == current.id }) else { return }
-                        let percent = min(100, max(0, fraction * 100))
-                        // Throttle @Published writes so SwiftUI does not re-render on every byte.
-                        guard abs(percent - self.queue[pos].progress) >= 1 || percent >= 100 else { return }
-                        self.queue[pos].progress = percent
+                        self.queue[pos].progress = min(100, max(0, progress.fraction * 100))
+                        self.queue[pos].downloadedBytes = progress.downloaded
+                        self.queue[pos].totalBytes = progress.total
+                        self.queue[pos].speedBytesPerSecond = progress.speed
                     }
                 }
+                queue[index].speedBytesPerSecond = 0
                 switch result {
                 case .success(let fileURL):
                     queue[index].phase = .installing
@@ -644,14 +658,80 @@ final class AppState: ObservableObject {
             index += 1
         }
 
-        upgradeTasks.values.forEach { $0.cancel() }
-        upgradeTasks.removeAll()
-        pendingQueueVersions.removeAll()
+        if let onlyItemID = onlyItemID {
+            upgradeTasks.removeValue(forKey: onlyItemID)?.cancel()
+            pendingQueueVersions.removeValue(forKey: onlyItemID)
+        } else {
+            upgradeTasks.values.forEach { $0.cancel() }
+            upgradeTasks.removeAll()
+            pendingQueueVersions.removeAll()
+        }
+        for i in queue.indices { queue[i].speedBytesPerSecond = 0 }
         loadInstalledApps()
         let failed = queue.filter { $0.phase == .failed }.count
         if failed > 0 {
-            alert = AppAlert(title: "队列执行完毕", message: "有 \(failed) 项失败，请在队列中查看详情。")
+            alert = AppAlert(title: "队列执行完毕", message: "有 \(failed) 项失败，可在队列中点击「重试」。")
         }
+    }
+
+    // MARK: - Retry failed items
+
+    private func pendingVersion(for item: QueueItem) -> (app: RepoApp, version: AppVersion)? {
+        guard let bundleID = item.bundleIdentifier else { return nil }
+        for entry in sources {
+            for app in entry.repo.apps
+                where app.bundleIdentifier?.caseInsensitiveCompare(bundleID) == .orderedSame {
+                if let version = app.availableVersions.first(where: { resolvedURL(for: $0) == item.downloadURL }) {
+                    return (app, version)
+                }
+                if let version = app.latestVersion {
+                    return (app, version)
+                }
+            }
+        }
+        return nil
+    }
+
+    private func resetFailedItem(at index: Int) {
+        let id = queue[index].id
+        queue[index].phase = .waiting
+        queue[index].progress = 0
+        queue[index].downloadedBytes = 0
+        queue[index].totalBytes = 0
+        queue[index].speedBytesPerSecond = 0
+        queue[index].errorMessage = nil
+        queue[index].retryCount += 1
+        if let pair = pendingVersion(for: queue[index]) {
+            pendingQueueVersions[id] = pair
+            startQueueChecks(for: id, app: pair.app, version: pair.version)
+        }
+    }
+
+    func retryQueueItem(_ id: UUID) {
+        guard !isProcessingQueue else { return }
+        guard let index = queue.firstIndex(where: { $0.id == id }),
+              queue[index].phase == .failed else { return }
+        if queue[index].osSatisfied == false {
+            alert = AppAlert(title: "无法重试",
+                             message: "该应用要求更高的系统版本，当前设备不满足最低系统版本要求。")
+            return
+        }
+        resetFailedItem(at: index)
+        Task { await processQueue(onlyItemID: id) }
+    }
+
+    func retryFailedQueueItems() {
+        guard !isProcessingQueue else { return }
+        let retryable = queue.indices.filter {
+            queue[$0].phase == .failed && queue[$0].osSatisfied != false
+        }
+        guard !retryable.isEmpty else { return }
+        for index in retryable { resetFailedItem(at: index) }
+        Task { await processQueue() }
+    }
+
+    var retryableFailedCount: Int {
+        queue.filter { $0.phase == .failed && $0.osSatisfied != false }.count
     }
 
     func uninstall(app: InstalledApp) async {
