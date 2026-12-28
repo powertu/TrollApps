@@ -159,6 +159,11 @@ enum SourceService {
             schedulePersist()
         }
 
+        func clearEtag(for url: String) {
+            guard etags.removeValue(forKey: url) != nil else { return }
+            schedulePersist()
+        }
+
         private func schedulePersist() {
             guard persistTask == nil, let url = snapshotURL else { return }
             let snapshot = Snapshot(resolutions: resolutions, probes: probes,
@@ -831,6 +836,7 @@ enum SourceService {
         let cachedData = cacheURL.flatMap { try? Data(contentsOf: $0) }
 
         let repo: Repo
+        var snapshotData: Data?
         if let ref = githubRepoRef(from: normalized) {
             do {
                 repo = try await fetchGitHubRepoSource(ref: ref, normalizedURL: normalized)
@@ -843,9 +849,9 @@ enum SourceService {
             }
         } else {
             var request = URLRequest(url: url)
-            request.timeoutInterval = 12
+            request.timeoutInterval = 25
             request.cachePolicy = .reloadIgnoringLocalCacheData
-            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            request.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
             if let etag = await cacheStore.etag(for: normalized) {
                 request.setValue(etag, forHTTPHeaderField: "If-None-Match")
             }
@@ -853,18 +859,44 @@ enum SourceService {
                 let (fetched, response) = try await URLSession.shared.data(for: request)
                 let data: Data
                 if let http = response as? HTTPURLResponse {
-                    if http.statusCode == 304, let cachedData = cachedData {
-                        data = cachedData
+                    if http.statusCode == 304 {
+                        if let cachedData = cachedData {
+                            data = cachedData
+                        } else {
+                            // ETag is persisted but the JSON snapshot is missing (e.g. app
+                            // terminated before the detached write finished). Re-fetch
+                            // unconditionally instead of looping on 304 forever.
+                            var retry = URLRequest(url: url)
+                            retry.timeoutInterval = 25
+                            retry.cachePolicy = .reloadIgnoringLocalCacheData
+                            retry.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
+                            let (fresh, freshResponse) = try await URLSession.shared.data(for: retry)
+                            guard let freshHTTP = freshResponse as? HTTPURLResponse,
+                                  (200...299).contains(freshHTTP.statusCode) else {
+                                throw URLError(.badServerResponse)
+                            }
+                            data = fresh
+                            snapshotData = fresh
+                            if let etag = freshHTTP.value(forHTTPHeaderField: "ETag") {
+                                await cacheStore.setEtag(etag, for: normalized)
+                            } else {
+                                await cacheStore.clearEtag(for: normalized)
+                            }
+                        }
                     } else if (200...299).contains(http.statusCode) {
                         data = fetched
+                        snapshotData = fetched
                         if let etag = http.value(forHTTPHeaderField: "ETag") {
                             await cacheStore.setEtag(etag, for: normalized)
+                        } else {
+                            await cacheStore.clearEtag(for: normalized)
                         }
                     } else {
                         throw URLError(.badServerResponse)
                     }
                 } else {
                     data = fetched
+                    snapshotData = fetched
                 }
                 repo = try decodeRepo(data, normalized: normalized)
             } catch {
@@ -874,8 +906,10 @@ enum SourceService {
             }
         }
 
-        if let cacheURL = cacheURL, let encoded = try? JSONEncoder().encode(repo) {
-            let snapshot = encoded
+        // Persist the exact server JSON for JSON sources so the 304 fallback
+        // always decodes identically to the original payload.
+        if let cacheURL = cacheURL,
+           let snapshot = snapshotData ?? (try? JSONEncoder().encode(repo)) {
             Task.detached(priority: .utility) {
                 let folder = cacheURL.deletingLastPathComponent()
                 try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

@@ -2,7 +2,8 @@
 //  SourcesView.swift
 //  LCSign-inspired subscription management.
 //  Single celadon accent, quiet paper-like cards, one-tap import and clear
-//  source status. iOS 16 safe: ScrollView + LazyVStack (no List / Form /
+//  source list. All subscribed sources stay visible — no validity screening
+//  or hiding. iOS 16 safe: ScrollView + LazyVStack (no List / Form /
 //  .searchable / .swipeActions).
 //
 
@@ -11,10 +12,9 @@ import SwiftUI
 struct SourcesView: View {
     @EnvironmentObject var state: AppState
     @State private var selection = Set<String>()
-    @State private var brokenSelection = Set<String>()
     @State private var isEditing = false
     @State private var quickInput = ""
-    @State private var showBroken = false
+    @FocusState private var isInputFocused = false
 
     private var sortedSources: [SourceEntry] {
         state.sources.sorted {
@@ -33,15 +33,13 @@ struct SourcesView: View {
                 LazyVStack(alignment: .leading, spacing: 14) {
                     overviewCard
                     quickImportCard
-                    if !state.brokenSources.isEmpty && showBroken {
-                        brokenSection
-                    }
                     sourcesSection
                     footerActions
                 }
                 .padding(14)
             }
             .background(Color(.systemGroupedBackground))
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle("订阅源")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -50,23 +48,29 @@ struct SourcesView: View {
                         Button("完成") {
                             isEditing = false
                             selection.removeAll()
-                            brokenSelection.removeAll()
+                            isInputFocused = false
+                            KeyboardDismiss.hide()
                         }
                     } else {
-                        Button("编辑") { isEditing = true }
+                        Button("编辑") {
+                            isInputFocused = false
+                            KeyboardDismiss.hide()
+                            isEditing = true
+                        }
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     HStack(spacing: 14) {
-                        if !state.brokenSources.isEmpty {
-                            Button {
-                                withAnimation(.easeInOut(duration: 0.2)) { showBroken.toggle() }
-                            } label: {
-                                Image(systemName: showBroken ? "checkmark.circle" : "exclamationmark.triangle")
-                                    .foregroundStyle(showBroken ? .celadon : .orange)
+                        if isInputFocused {
+                            Button("收起键盘") {
+                                isInputFocused = false
+                                KeyboardDismiss.hide()
                             }
+                            .tint(.celadon)
                         }
                         Button {
+                            isInputFocused = false
+                            KeyboardDismiss.hide()
                             state.activeSheet = .addSource
                         } label: {
                             Image(systemName: "plus")
@@ -74,7 +78,10 @@ struct SourcesView: View {
                     }
                 }
             }
-            .refreshable { await state.refresh() }
+            .refreshable {
+                KeyboardDismiss.hide()
+                await state.refresh()
+            }
             .navigationDestination(for: SourceEntry.self) { entry in
                 SourceDetailView(entry: entry)
             }
@@ -82,7 +89,10 @@ struct SourcesView: View {
                 AppDetailView(app: app)
             }
         }
-        .onDisappear { selection.removeAll() }
+        .onDisappear {
+            selection.removeAll()
+            KeyboardDismiss.hide()
+        }
     }
 
     // MARK: - Overview
@@ -94,6 +104,8 @@ struct SourcesView: View {
                     .font(.title3.weight(.semibold))
                 Spacer()
                 Button {
+                    isInputFocused = false
+                    KeyboardDismiss.hide()
                     Task { await state.refresh() }
                 } label: {
                     HStack(spacing: 5) {
@@ -113,11 +125,8 @@ struct SourcesView: View {
             }
 
             HStack(spacing: 20) {
-                metric("\(state.sources.count)", label: "有效源")
+                metric("\(state.sources.count)", label: "订阅源")
                 metric("\(totalApps)", label: "应用")
-                if !state.brokenSources.isEmpty {
-                    metric("\(state.brokenSources.count)", label: "异常", tint: .orange)
-                }
             }
 
             if let last = state.lastRefresh {
@@ -160,7 +169,11 @@ struct SourcesView: View {
                 Text("快速添加")
                     .font(.subheadline.weight(.medium))
                 Spacer()
-                Button("批量粘贴") { state.activeSheet = .addSource }
+                Button("批量粘贴") {
+                    isInputFocused = false
+                    KeyboardDismiss.hide()
+                    state.activeSheet = .addSource
+                }
                     .font(.caption.weight(.medium))
                     .tint(.celadon)
             }
@@ -170,6 +183,8 @@ struct SourcesView: View {
                     .textFieldStyle(.plain)
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
+                    .focused($isInputFocused)
+                    .onSubmit { submitQuick() }
                     .frame(minHeight: 36)
                     .padding(.horizontal, 10)
                     .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
@@ -188,7 +203,7 @@ struct SourcesView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(.celadon)
-                .disabled(quickInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || state.isRefreshing)
+                .disabled(quickInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
         .cardStyle()
@@ -198,13 +213,13 @@ struct SourcesView: View {
     private func submitQuick() {
         let raw = quickInput.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !raw.isEmpty else { return }
+        isInputFocused = false
+        KeyboardDismiss.hide()
         Task { @MainActor in
             let result = await state.addSources(raw)
             quickInput = ""
             if result.added > 0 {
-                state.alert = AppAlert(title: "已添加 \(result.added) 个订阅源", message: "应用列表已同步更新。")
-            } else if result.failed > 0 {
-                state.alert = AppAlert(title: "无法读取", message: "已记录该地址，可在异常源中重试或删除。")
+                state.alert = AppAlert(title: "已添加 \(result.added) 个订阅源", message: "正在后台同步应用列表。")
             } else if result.duplicates > 0 {
                 state.alert = AppAlert(title: "重复的软件源", message: "该订阅源已在列表中。")
             }
@@ -317,73 +332,6 @@ struct SourcesView: View {
             Button("复制分享码") { UIPasteboard.general.string = SourceService.encodeSources([entry.url]) }
             Button("刷新此源") { Task { await state.refreshSource(url: entry.url) } }
             Button("删除", role: .destructive) { state.removeSources(ids: [entry.id]) }
-        }
-    }
-
-    // MARK: - Broken sources
-
-    private var brokenSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("异常源")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.orange)
-                Spacer()
-                if isEditing && !brokenSelection.isEmpty {
-                    Button("导出") {
-                        let urls = state.brokenSources.filter { brokenSelection.contains($0.id) }.map(\.url)
-                        UIPasteboard.general.string = SourceService.encodeSources(urls)
-                    }
-                    .font(.caption)
-                    .tint(.celadon)
-                }
-            }
-            .padding(.horizontal, 4)
-
-            LazyVStack(spacing: 10) {
-                ForEach(state.brokenSources, id: \.id) { broken in
-                    HStack(spacing: 10) {
-                        if isEditing {
-                            Button {
-                                if brokenSelection.contains(broken.id) {
-                                    brokenSelection.remove(broken.id)
-                                } else {
-                                    brokenSelection.insert(broken.id)
-                                }
-                            } label: {
-                                Image(systemName: brokenSelection.contains(broken.id) ? "checkmark.circle.fill" : "circle")
-                                    .foregroundStyle(brokenSelection.contains(broken.id) ? Color.celadon : Color.secondary)
-                                    .font(.title3)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(SourceService.displayHost(for: broken.url))
-                                .font(.subheadline.weight(.medium))
-                            Text(broken.reason.isEmpty ? "无法加载" : broken.reason)
-                                .font(.caption)
-                                .foregroundStyle(.orange)
-                                .lineLimit(2)
-                        }
-                        Spacer(minLength: 4)
-                        Button {
-                            Task { await state.retrySource(url: broken.url) }
-                        } label: {
-                            Image(systemName: "arrow.clockwise")
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(.celadon)
-                        Button(role: .destructive) {
-                            state.removeBrokenSources(ids: [broken.id])
-                        } label: {
-                            Image(systemName: "trash")
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(.orange)
-                    }
-                    .cardStyle()
-                }
-            }
         }
     }
 

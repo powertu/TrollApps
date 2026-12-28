@@ -19,6 +19,7 @@
 		1C48407D5803F8E07FA33E83 /* BrowseView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A691831E32CD5CA8FE9BDA3A /* BrowseView.swift */; };
 		E2D4523DB0524B5681ECE95E /* ActionButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = A534B8C5DE0E303242707C07 /* ActionButton.swift */; };
 		7D0B75EE51F320E829EE1C3D /* AppRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 383755FFE4038DD30DF741D4 /* AppRow.swift */; };
+		EE686892FB75DAB12B6233A6 /* KeyboardDismiss.swift in Sources */ = {isa = PBXBuildFile; fileRef = C6152EBF46EBC18C056EFF14 /* KeyboardDismiss.swift */; };
 		A1070CA79D51CFF59BCEF365 /* RemoteImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37324E68D52B4F2312670076 /* RemoteImage.swift */; };
 		291295616A9E2568460BE73D /* ViewHelpers.swift in Sources */ = {isa = PBXBuildFile; fileRef = BFED9142508046CB506630CF /* ViewHelpers.swift */; };
 		CDA0641572C6973DE4AC4F7A /* InstalledView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E9559FA549DC58F6FC8AB62 /* InstalledView.swift */; };
@@ -45,6 +46,7 @@
 		A691831E32CD5CA8FE9BDA3A /* BrowseView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "BrowseView.swift"; sourceTree = "<group>"; };
 		A534B8C5DE0E303242707C07 /* ActionButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ActionButton.swift"; sourceTree = "<group>"; };
 		383755FFE4038DD30DF741D4 /* AppRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppRow.swift"; sourceTree = "<group>"; };
+		C6152EBF46EBC18C056EFF14 /* KeyboardDismiss.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "KeyboardDismiss.swift"; sourceTree = "<group>"; };
 		37324E68D52B4F2312670076 /* RemoteImage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RemoteImage.swift"; sourceTree = "<group>"; };
 		BFED9142508046CB506630CF /* ViewHelpers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ViewHelpers.swift"; sourceTree = "<group>"; };
 		0E9559FA549DC58F6FC8AB62 /* InstalledView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "InstalledView.swift"; sourceTree = "<group>"; };
@@ -146,6 +148,7 @@
 			children = (
 				A534B8C5DE0E303242707C07 /* ActionButton.swift */,
 				383755FFE4038DD30DF741D4 /* AppRow.swift */,
+				C6152EBF46EBC18C056EFF14 /* KeyboardDismiss.swift */,
 				37324E68D52B4F2312670076 /* RemoteImage.swift */,
 				BFED9142508046CB506630CF /* ViewHelpers.swift */,
 			);
@@ -229,6 +232,7 @@
 				1C48407D5803F8E07FA33E83 /* BrowseView.swift in Sources */,
 				E2D4523DB0524B5681ECE95E /* ActionButton.swift in Sources */,
 				7D0B75EE51F320E829EE1C3D /* AppRow.swift in Sources */,
+				EE686892FB75DAB12B6233A6 /* KeyboardDismiss.swift in Sources */,
 				A1070CA79D51CFF59BCEF365 /* RemoteImage.swift in Sources */,
 				291295616A9E2568460BE73D /* ViewHelpers.swift in Sources */,
 				CDA0641572C6973DE4AC4F7A /* InstalledView.swift in Sources */,

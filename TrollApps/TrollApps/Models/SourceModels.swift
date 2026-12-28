@@ -93,15 +93,21 @@ struct AppVersion: Codable, Identifiable, Hashable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        absoluteVersion = try c.decodeIfPresent(String.self, forKey: .absoluteVersion)
-        version = try c.decodeIfPresent(String.self, forKey: .version) ?? ""
-        date = try c.decodeIfPresent(String.self, forKey: .date)
-        localizedDescription = try c.decodeIfPresent(String.self, forKey: .localizedDescription)
-        downloadURL = try c.decodeIfPresent(String.self, forKey: .downloadURL) ?? ""
-        size = try c.decodeIfPresent(StringOrDouble.self, forKey: .size)
-        minOSVersion = try c.decodeIfPresent(String.self, forKey: .minOSVersion)
-            ?? c.decodeIfPresent(String.self, forKey: .minimumOSVersion)
-        maxOSVersion = try c.decodeIfPresent(String.self, forKey: .maxOSVersion)
+        absoluteVersion = (try? c.decodeIfPresent(String.self, forKey: .absoluteVersion)).flatMap { $0 }
+        version = (try? c.decodeIfPresent(String.self, forKey: .version)).flatMap { $0 } ?? ""
+        date = (try? c.decodeIfPresent(String.self, forKey: .date)).flatMap { $0 }
+        localizedDescription = (try? c.decodeIfPresent(String.self, forKey: .localizedDescription)).flatMap { $0 }
+        downloadURL = (try? c.decodeIfPresent(String.self, forKey: .downloadURL)).flatMap { $0 } ?? ""
+        size = try? c.decodeIfPresent(StringOrDouble.self, forKey: .size)
+        func osString(_ key: CodingKeys) -> String? {
+            if let raw = try? c.decodeIfPresent(String.self, forKey: key),
+               let value = raw, !value.isEmpty { return value }
+            if let raw = try? c.decodeIfPresent(Double.self, forKey: key),
+               let value = raw { return String(value) }
+            return nil
+        }
+        minOSVersion = osString(.minOSVersion) ?? osString(.minimumOSVersion)
+        maxOSVersion = try? c.decodeIfPresent(String.self, forKey: .maxOSVersion)
         tipaURL = try c.decodeIfPresent(String.self, forKey: .tipaURL)
         tipaDownloadURL = try c.decodeIfPresent(String.self, forKey: .tipaDownloadURL)
         downloadURLTipa = try c.decodeIfPresent(String.self, forKey: .downloadURLTipa)
@@ -218,29 +224,29 @@ struct RepoApp: Codable, Identifiable, Hashable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        name = try c.decodeIfPresent(String.self, forKey: .name) ?? "未知应用"
-        subtitle = try c.decodeIfPresent(String.self, forKey: .subtitle)
-        bundleIdentifier = try c.decodeIfPresent(String.self, forKey: .bundleIdentifier)
-        version = try c.decodeIfPresent(String.self, forKey: .version)
-        versionDate = try c.decodeIfPresent(String.self, forKey: .versionDate)
-        size = try c.decodeIfPresent(StringOrDouble.self, forKey: .size)
-        minOSVersion = try c.decodeIfPresent(String.self, forKey: .minOSVersion)
-            ?? c.decodeIfPresent(String.self, forKey: .minimumOSVersion)
-        downloadURL = try c.decodeIfPresent(String.self, forKey: .downloadURL)
-        tipaURL = try c.decodeIfPresent(String.self, forKey: .tipaURL)
-        tipaDownloadURL = try c.decodeIfPresent(String.self, forKey: .tipaDownloadURL)
-        downloadURLTipa = try c.decodeIfPresent(String.self, forKey: .downloadURLTipa)
-        tipa = try c.decodeIfPresent(String.self, forKey: .tipa)
-        developerName = try c.decodeIfPresent(String.self, forKey: .developerName)
-        localizedDescription = try c.decodeIfPresent(String.self, forKey: .localizedDescription)
-        tintColor = try c.decodeIfPresent(String.self, forKey: .tintColor)
-        iconURL = try c.decodeIfPresent(String.self, forKey: .iconURL) ?? ""
-        let modern = try c.decodeIfPresent([String].self, forKey: .screenshotURLs) ?? []
-        let legacy = try c.decodeIfPresent([String].self, forKey: .screenshots) ?? []
+        name = (try? c.decodeIfPresent(String.self, forKey: .name)).flatMap { $0 } ?? "未知应用"
+        subtitle = (try? c.decodeIfPresent(String.self, forKey: .subtitle)).flatMap { $0 }
+        bundleIdentifier = (try? c.decodeIfPresent(String.self, forKey: .bundleIdentifier)).flatMap { $0 }
+        version = (try? c.decodeIfPresent(String.self, forKey: .version)).flatMap { $0 }
+        versionDate = (try? c.decodeIfPresent(String.self, forKey: .versionDate)).flatMap { $0 }
+        size = try? c.decodeIfPresent(StringOrDouble.self, forKey: .size)
+        minOSVersion = (try? c.decodeIfPresent(String.self, forKey: .minOSVersion)).flatMap { $0 }
+            ?? (try? c.decodeIfPresent(String.self, forKey: .minimumOSVersion)).flatMap { $0 }
+        downloadURL = try? c.decodeIfPresent(String.self, forKey: .downloadURL)
+        tipaURL = try? c.decodeIfPresent(String.self, forKey: .tipaURL)
+        tipaDownloadURL = try? c.decodeIfPresent(String.self, forKey: .tipaDownloadURL)
+        downloadURLTipa = try? c.decodeIfPresent(String.self, forKey: .downloadURLTipa)
+        tipa = try? c.decodeIfPresent(String.self, forKey: .tipa)
+        developerName = try? c.decodeIfPresent(String.self, forKey: .developerName)
+        localizedDescription = try? c.decodeIfPresent(String.self, forKey: .localizedDescription)
+        tintColor = try? c.decodeIfPresent(String.self, forKey: .tintColor)
+        iconURL = (try? c.decodeIfPresent(String.self, forKey: .iconURL)).flatMap { $0 } ?? ""
+        let modern = (try? c.decodeIfPresent([String].self, forKey: .screenshotURLs)).flatMap { $0 } ?? []
+        let legacy = (try? c.decodeIfPresent([String].self, forKey: .screenshots)).flatMap { $0 } ?? []
         let allScreenshots = modern.isEmpty ? legacy : modern
         var seenShots = Set<String>()
         screenshotURLs = allScreenshots.filter { seenShots.insert($0).inserted }
-        versions = try c.decodeIfPresent([AppVersion].self, forKey: .versions) ?? []
+        versions = (try? c.decodeIfPresent([AppVersion].self, forKey: .versions)).flatMap { $0 } ?? []
     }
 
     func encode(to encoder: Encoder) throws {
@@ -396,13 +402,13 @@ struct Repo: Codable, Identifiable, Hashable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        name = try c.decodeIfPresent(String.self, forKey: .name)
-        website = try c.decodeIfPresent(String.self, forKey: .website)
-        iconURL = try c.decodeIfPresent(String.self, forKey: .iconURL)
-        headerURL = try c.decodeIfPresent(String.self, forKey: .headerURL)
-        featuredApps = try c.decodeIfPresent([String].self, forKey: .featuredApps)
-        tintColor = try c.decodeIfPresent(String.self, forKey: .tintColor)
-        apps = try c.decodeIfPresent([RepoApp].self, forKey: .apps) ?? []
+        name = try? c.decodeIfPresent(String.self, forKey: .name)
+        website = try? c.decodeIfPresent(String.self, forKey: .website)
+        iconURL = try? c.decodeIfPresent(String.self, forKey: .iconURL)
+        headerURL = try? c.decodeIfPresent(String.self, forKey: .headerURL)
+        featuredApps = (try? c.decodeIfPresent([String].self, forKey: .featuredApps)).flatMap { $0 }
+        tintColor = try? c.decodeIfPresent(String.self, forKey: .tintColor)
+        apps = (try? c.decodeIfPresent([RepoApp].self, forKey: .apps)).flatMap { $0 } ?? []
     }
 
     init(name: String? = nil,
@@ -438,12 +444,6 @@ struct SourceEntry: Identifiable, Hashable {
     var url: String
     var repo: Repo
     var lastUpdated: Date = Date()
-}
-
-struct BrokenSource: Identifiable, Hashable {
-    var id: String { url }
-    var url: String
-    var reason: String = ""
 }
 
 // MARK: - Installed app

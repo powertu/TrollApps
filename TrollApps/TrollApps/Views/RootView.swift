@@ -32,6 +32,11 @@ struct RootView: View {
                   message: Text(alert.message),
                   dismissButton: .default(Text("确定")))
         }
+        // Tapping anywhere that does not handle the tap collapses the keyboard.
+        // simultaneousGesture avoids intercepting buttons or list row taps.
+        .simultaneousGesture(TapGesture().onEnded { _ in KeyboardDismiss.hide() })
+        .onChange(of: selectedTab) { _ in KeyboardDismiss.hide() }
+        .onChange(of: state.activeSheet) { _ in KeyboardDismiss.hide() }
         .task {
             await state.refresh()
         }

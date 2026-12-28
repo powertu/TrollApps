@@ -13,10 +13,10 @@ struct AddSourceView: View {
     @State private var urlText = ""
     @State private var isAdding = false
     @State private var lastResult: ImportResult?
+    @FocusState private var isTextFocused = false
 
     private struct ImportResult {
         let added: Int
-        let failed: Int
         let duplicates: Int
     }
 
@@ -34,21 +34,36 @@ struct AddSourceView: View {
                 .padding(14)
             }
             .background(Color(.systemGroupedBackground))
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle("导入订阅源")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("完成") { state.activeSheet = nil }
+                    HStack(spacing: 12) {
+                        if isTextFocused {
+                            Button("收起键盘") {
+                                isTextFocused = false
+                                KeyboardDismiss.hide()
+                            }
+                            .tint(.celadon)
+                        }
+                        Button("完成") {
+                            isTextFocused = false
+                            KeyboardDismiss.hide()
+                            state.activeSheet = nil
+                        }
+                    }
                 }
             }
         }
+        .onDisappear { KeyboardDismiss.hide() }
     }
 
     private var introCard: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("粘贴即读")
                 .font(.title3.weight(.semibold))
-            Text("支持 JSON 软件源、GitHub 仓库或 Releases 页面、repo[Base64] 分享码；换行或逗号分隔可一次导入多个。")
+            Text("粘贴 JSON 软件源、GitHub 仓库或 Releases 页面、repo[Base64] 分享码；换行或逗号分隔可一次导入多个。导入后自动同步，无需预先校验。")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
             HStack(spacing: 8) {
@@ -91,6 +106,7 @@ struct AddSourceView: View {
                 .font(.footnote)
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
+                .focused($isTextFocused)
                 .frame(minHeight: 140)
                 .padding(8)
                 .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -115,7 +131,7 @@ struct AddSourceView: View {
                 } label: {
                     HStack(spacing: 6) {
                         if isAdding { ProgressView().controlSize(.small) }
-                        Text(isAdding ? "正在读取…" : "读取并导入")
+                        Text(isAdding ? "正在导入…" : "加入订阅源")
                             .font(.subheadline.weight(.semibold))
                     }
                     .frame(maxWidth: .infinity)
@@ -143,11 +159,14 @@ struct AddSourceView: View {
 
     private func resultCard(_ result: ImportResult) -> some View {
         HStack(spacing: 12) {
-            stat("成功", value: result.added, tint: .celadon)
-            stat("失败", value: result.failed, tint: .orange)
+            stat("已添加", value: result.added, tint: .celadon)
             stat("重复", value: result.duplicates, tint: .secondary)
             Spacer()
-            Button("完成") { state.activeSheet = nil }
+            Button("完成") {
+                isTextFocused = false
+                KeyboardDismiss.hide()
+                state.activeSheet = nil
+            }
                 .font(.subheadline.weight(.medium))
                 .tint(.celadon)
         }
@@ -199,15 +218,17 @@ struct AddSourceView: View {
         guard !isAdding else { return }
         let raw = urlText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !raw.isEmpty else { return }
+        isTextFocused = false
+        KeyboardDismiss.hide()
         isAdding = true
         Task { @MainActor in
             let result = await state.addSources(raw)
             isAdding = false
-            lastResult = ImportResult(added: result.added, failed: result.failed, duplicates: result.duplicates)
-            if result.added > 0 || result.failed > 0 {
+            lastResult = ImportResult(added: result.added, duplicates: result.duplicates)
+            if result.added > 0 {
                 urlText = ""
             }
-            if result.added == 0 && result.failed == 0 && result.duplicates == 0 {
+            if result.added == 0 && result.duplicates == 0 {
                 state.alert = AppAlert(title: "未识别到软件源", message: "请检查输入内容是否为有效的地址或分享码。")
             }
         }

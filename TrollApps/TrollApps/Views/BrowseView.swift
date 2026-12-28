@@ -11,6 +11,7 @@ struct BrowseView: View {
     @EnvironmentObject var state: AppState
     @State private var searchText = ""
     @State private var showScreenshots = false
+    @FocusState private var isSearchFocused = false
 
     private var filteredApps: [RepoApp] {
         let apps = state.allApps
@@ -38,11 +39,21 @@ struct BrowseView: View {
                     .padding(12)
                 }
                 .background(Color(.systemGroupedBackground))
+                .scrollDismissesKeyboard(.interactively)
             }
             .background(Color(.systemGroupedBackground))
             .navigationTitle("浏览")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                if isSearchFocused {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("完成") {
+                            isSearchFocused = false
+                            KeyboardDismiss.hide()
+                        }
+                        .tint(.celadon)
+                    }
+                }
                 ToolbarItem(placement: .topBarLeading) {
                     Button {
                         showScreenshots.toggle()
@@ -65,10 +76,17 @@ struct BrowseView: View {
                 .textFieldStyle(.plain)
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
+                .focused($isSearchFocused)
+                .onSubmit {
+                    isSearchFocused = false
+                    KeyboardDismiss.hide()
+                }
                 .frame(minHeight: 34)
             if !searchText.isEmpty {
                 Button {
                     searchText = ""
+                    isSearchFocused = false
+                    KeyboardDismiss.hide()
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(.secondary)

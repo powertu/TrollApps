@@ -11,6 +11,7 @@ struct SourceDetailView: View {
     @EnvironmentObject var state: AppState
     let entry: SourceEntry
     @State private var searchText = ""
+    @FocusState private var isSearchFocused = false
 
     private var apps: [RepoApp] {
         let sorted = entry.repo.apps.sorted {
@@ -45,16 +46,26 @@ struct SourceDetailView: View {
             .padding(12)
         }
         .background(Color(.systemGroupedBackground))
+        .scrollDismissesKeyboard(.interactively)
         .navigationTitle(entry.repo.name ?? SourceService.displayHost(for: entry.url))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    Task { await state.refreshSource(url: entry.url) }
-                } label: {
-                    Image(systemName: "arrow.clockwise")
+                HStack(spacing: 12) {
+                    if isSearchFocused {
+                        Button("完成") {
+                            isSearchFocused = false
+                            KeyboardDismiss.hide()
+                        }
+                        .tint(.celadon)
+                    }
+                    Button {
+                        Task { await state.refreshSource(url: entry.url) }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .tint(.celadon)
                 }
-                .tint(.celadon)
             }
         }
     }
@@ -123,9 +134,18 @@ struct SourceDetailView: View {
                 .textFieldStyle(.plain)
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
+                .focused($isSearchFocused)
+                .onSubmit {
+                    isSearchFocused = false
+                    KeyboardDismiss.hide()
+                }
                 .frame(minHeight: 34)
             if !searchText.isEmpty {
-                Button { searchText = "" } label: {
+                Button {
+                    searchText = ""
+                    isSearchFocused = false
+                    KeyboardDismiss.hide()
+                } label: {
                     Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(.secondary)
                 }

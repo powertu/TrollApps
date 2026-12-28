@@ -78,7 +78,6 @@ final class AppState: ObservableObject {
     // MARK: - Runtime state
 
     @Published var sources: [SourceEntry] = []
-    @Published var brokenSources: [BrokenSource] = []
     @Published var installedApps: [InstalledApp] = []
     @Published var queue: [QueueItem] = []
     @Published var isRefreshing = false
@@ -271,54 +270,53 @@ final class AppState: ObservableObject {
 
     // MARK: - Source operations
 
-    /// Refreshes every subscribed source. Package format probing and minimum OS
-    /// checks are deliberately NOT performed here — they only run after an app
-    /// enters the download queue.
+    /// Refreshes every subscribed source. No validity screening or hiding:
+    /// every URL remains in `sources`, falling back to its previous / empty
+    /// placeholder when a fetch fails. Package format probing and minimum OS
+    /// checks only run after an app enters the download queue.
     func refresh() async {
         guard !isRefreshing else { return }
         isRefreshing = true
         defer { isRefreshing = false }
 
         let urls = sourceURLs
-        let results = await withTaskGroup(of: (String, Result<Repo, Error>).self) { group -> [(String, Result<Repo, Error>)] in
+        let previous = sources
+        let results = await withTaskGroup(of: (String, Repo?).self) { group -> [(String, Repo?)] in
             var iterator = urls.makeIterator()
             for _ in 0..<min(6, urls.count) {
                 guard let url = iterator.next() else { break }
                 group.addTask {
-                    do { return (url, .success(try await SourceService.fetchSourceRaw(url: url))) }
-                    catch { return (url, .failure(error)) }
+                    do { return (url, try await SourceService.fetchSourceRaw(url: url)) }
+                    catch { return (url, nil) }
                 }
             }
-            var collected: [(String, Result<Repo, Error>)] = []
+            var collected: [(String, Repo?)] = []
             for await result in group {
                 collected.append(result)
                 if let next = iterator.next() {
                     let url = next
                     group.addTask {
-                        do { return (url, .success(try await SourceService.fetchSourceRaw(url: url))) }
-                        catch { return (url, .failure(error)) }
+                        do { return (url, try await SourceService.fetchSourceRaw(url: url)) }
+                        catch { return (url, nil) }
                     }
                 }
             }
             return collected
         }
 
-        var fetched: [SourceEntry] = []
-        var broken: [BrokenSource] = []
-        for (url, result) in results {
-            switch result {
-            case .success(let repo): fetched.append(SourceEntry(url: url, repo: repo))
-            case .failure(let error): broken.append(BrokenSource(url: url, reason: error.localizedDescription))
-            }
+        var fetched: [String: Repo] = [:]
+        for (url, repo) in results {
+            if let repo = repo { fetched[url] = repo }
         }
-
         // Preserve original source order without trapping on duplicate URLs.
-        var order: [String: Int] = [:]
-        for (offset, url) in urls.enumerated() where order[url] == nil {
-            order[url] = offset
+        var seen = Set<String>()
+        sources = urls.compactMap { url in
+            guard seen.insert(url).inserted else { return nil }
+            let repo = fetched[url]
+                ?? previous.first(where: { $0.url == url })?.repo
+                ?? Repo(name: SourceService.displayHost(for: url), apps: [])
+            return SourceEntry(url: url, repo: repo)
         }
-        sources = fetched.sorted { (order[$0.url] ?? Int.max) < (order[$1.url] ?? Int.max) }
-        brokenSources = broken
         lastRefresh = Date()
     }
 
@@ -345,70 +343,50 @@ final class AppState: ObservableObject {
          .filter { !$0.isEmpty && seen.insert($0).inserted }
     }
 
-    /// Batch import, matching LCSign's "paste all and read once" workflow.
+    /// Batch import without pre-validating reachability. Every parsed URL is
+    /// added immediately and then refreshed in the background, so an unreachable
+    /// source is still visible and can be retried or removed by the user.
     @discardableResult
-    func addSources(_ raw: String) async -> (added: Int, failed: Int, duplicates: Int) {
+    func addSources(_ raw: String) async -> (added: Int, duplicates: Int) {
         let urls = Self.parseSourceURLs(raw)
-        guard !urls.isEmpty else { return (0, 0, 0) }
+        guard !urls.isEmpty else { return (0, 0) }
         var added = 0
-        var failed = 0
         var duplicates = 0
+        var fresh: [String] = []
         for url in urls {
-            if sourceURLs.contains(url) || brokenSources.contains(where: { $0.url == url }) {
+            if sourceURLs.contains(url) {
                 duplicates += 1
                 continue
             }
-            do {
-                let repo = try await SourceService.fetchSourceRaw(url: url)
-                sourceURLs.append(url)
-                sources.append(SourceEntry(url: url, repo: repo))
-                added += 1
-            } catch {
-                sourceURLs.append(url)
-                brokenSources.append(BrokenSource(url: url, reason: error.localizedDescription))
-                failed += 1
-            }
+            sourceURLs.append(url)
+            sources.append(SourceEntry(url: url,
+                                       repo: Repo(name: SourceService.displayHost(for: url), apps: [])))
+            fresh.append(url)
+            added += 1
         }
-        return (added, failed, duplicates)
+        for url in fresh {
+            Task { await refreshSource(url: url) }
+        }
+        return (added, duplicates)
     }
 
     @discardableResult
     func addSource(_ raw: String) async -> Bool {
         let result = await addSources(raw)
-        if result.added == 0 && result.failed == 0 {
+        if result.added == 0 && result.duplicates > 0 {
             alert = AppAlert(title: "重复的软件源", message: "该软件源已在列表中。")
         }
-        return result.added > 0 || result.failed > 0
+        return result.added > 0
     }
 
-    /// Retries a single broken source without touching the rest of the list.
-    func retrySource(url: String) async {
-        brokenSources.removeAll { $0.url == url }
-        do {
-            let repo = try await SourceService.fetchSourceRaw(url: url)
-            if !sources.contains(where: { $0.url == url }) {
-                sources.append(SourceEntry(url: url, repo: repo))
-            } else if let idx = sources.firstIndex(where: { $0.url == url }) {
-                sources[idx].repo = repo
-            }
-        } catch {
-            brokenSources.append(BrokenSource(url: url, reason: error.localizedDescription))
-        }
-    }
-
-    /// Refreshes one source in place.
+    /// Refreshes one source in place. On failure the existing entry (or its
+    /// placeholder) is kept — sources are never hidden or classified as broken.
     func refreshSource(url: String) async {
-        do {
-            let repo = try await SourceService.fetchSourceRaw(url: url)
-            if let idx = sources.firstIndex(where: { $0.url == url }) {
-                sources[idx].repo = repo
-            } else {
-                sources.append(SourceEntry(url: url, repo: repo))
-            }
-            brokenSources.removeAll { $0.url == url }
-        } catch {
-            brokenSources.removeAll { $0.url == url }
-            brokenSources.append(BrokenSource(url: url, reason: error.localizedDescription))
+        guard let repo = try? await SourceService.fetchSourceRaw(url: url) else { return }
+        if let idx = sources.firstIndex(where: { $0.url == url }) {
+            sources[idx].repo = repo
+        } else {
+            sources.append(SourceEntry(url: url, repo: repo))
         }
     }
 
@@ -417,14 +395,8 @@ final class AppState: ObservableObject {
         sources.removeAll { ids.contains($0.id) }
     }
 
-    func removeBrokenSources(ids: Set<String>) {
-        sourceURLs.removeAll { ids.contains($0) }
-        brokenSources.removeAll { ids.contains($0.id) }
-    }
-
     func resetSources() {
         sourceURLs = Self.defaultSources
-        brokenSources.removeAll()
         sources.removeAll()
         UserDefaults.standard.removeObject(forKey: "appVersion")
         activeSheet = .whatsNew
