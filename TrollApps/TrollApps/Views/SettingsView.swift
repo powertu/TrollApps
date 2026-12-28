@@ -14,7 +14,7 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 14) {
                 settingsSection("下载与软件源") {
                     Toggle("优先获取 .tipa 安装包", isOn: $state.preferTIPA)
-                    Text("软件源刷新时会先探测 .tipa 是否存在，缺失时自动回退到 .ipa。")
+                    Text("仅在加入下载队列后探测 .tipa，缺失时自动回退到 .ipa；同时检测最低系统版本。软件源浏览保持即时响应。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Toggle("跳过下载确认", isOn: $state.skipInstallPrompt)

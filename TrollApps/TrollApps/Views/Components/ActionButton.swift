@@ -52,7 +52,7 @@ struct ActionButton: View {
         }
         .buttonStyle(.bordered)
         .controlSize(.small)
-        .tint(.pink)
+        .tint(.celadon)
         .disabled(state.isProcessingQueue)
     }
 
@@ -80,7 +80,7 @@ struct ActionButton: View {
         }
         .buttonStyle(.borderedProminent)
         .controlSize(.small)
-        .tint(.blue)
+        .tint(.celadon)
     }
 
     private var getButton: some View {
@@ -89,7 +89,7 @@ struct ActionButton: View {
         }
         .buttonStyle(.borderedProminent)
         .controlSize(.small)
-        .tint(.blue)
+        .tint(.celadon)
     }
 
     private var installVersionButton: some View {
@@ -103,7 +103,7 @@ struct ActionButton: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
-                .tint(title == "降级安装" ? .orange : .blue)
+                .tint(title == "降级安装" ? .orange : .celadon)
             }
         }
     }

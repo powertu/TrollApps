@@ -115,7 +115,7 @@ struct InstalledView: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-                .tint(.blue)
+                .tint(.celadon)
                 .disabled(state.isProcessingQueue || updatable.allSatisfy { $0.bundleIdentifier == Bundle.main.bundleIdentifier })
             }
             .padding(.horizontal, 4)
@@ -135,7 +135,6 @@ struct InstalledView: View {
     }
 
     private func updateRow(_ candidate: UpdateCandidate) -> some View {
-        let rawOS = candidate.version.minOSVersion ?? candidate.app.minOSVersion
         return HStack(spacing: 12) {
             NavigationLink(value: candidate.app) {
                 HStack(spacing: 12) {
@@ -152,13 +151,6 @@ struct InstalledView: View {
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
 
-                        HStack(spacing: 6) {
-                            Text(candidate.format.displayName)
-                                .font(.caption2.weight(.bold))
-                                .foregroundStyle(candidate.format == .tipa ? Color.pink : Color.blue)
-                            OSBadge(label: OSRequirement.label(for: rawOS),
-                                    satisfied: OSRequirement.isSatisfied(rawOS))
-                        }
                         if let notes = candidate.version.localizedDescription, !notes.isEmpty {
                             Text(notes.replacingOccurrences(of: "\n", with: " "))
                                 .font(.caption2)
@@ -185,7 +177,7 @@ struct InstalledView: View {
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.small)
-            .tint(.blue)
+            .tint(.celadon)
             .disabled(state.isProcessingQueue)
             .padding(.trailing, 12)
         }
@@ -302,7 +294,7 @@ struct InstalledView: View {
                     .font(.subheadline.weight(.semibold))
                     .buttonStyle(.bordered)
                     .controlSize(.small)
-                    .tint(.blue)
+                    .tint(.celadon)
                     .disabled(app.id == Bundle.main.bundleIdentifier)
                     .padding(.trailing, 12)
             }

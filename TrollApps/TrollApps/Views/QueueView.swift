@@ -133,17 +133,20 @@ struct QueueView: View {
                     Text(item.name)
                         .font(.body.weight(.medium))
                         .lineLimit(1)
+                    // Both badges appear only after queue-only detection completes.
                     if let format = item.format {
                         Text(format.displayName)
                             .font(.caption2.weight(.bold))
-                            .foregroundStyle(format == .tipa ? Color.pink : Color.blue)
+                            .foregroundStyle(format == .tipa ? Color.celadon : Color.secondary)
                             .padding(.horizontal, 5)
                             .padding(.vertical, 1)
                             .background(
-                                (format == .tipa ? Color.pink : Color.blue).opacity(0.12),
+                                (format == .tipa ? Color.celadon : Color.secondary).opacity(0.12),
                                 in: Capsule()
                             )
                     }
+                    OSBadge(label: OSRequirement.label(for: item.minOSVersion),
+                            satisfied: item.osSatisfied ?? true)
                 }
                 phaseView(item)
             }
@@ -175,7 +178,7 @@ struct QueueView: View {
             HStack(spacing: 6) {
                 ProgressView()
                     .controlSize(.small)
-                Text("正在检测 TIPA…")
+                Text("正在检测 TIPA 与系统版本…")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -201,7 +204,7 @@ struct QueueView: View {
                     .controlSize(.small)
                 Text("正在静默安装…")
                     .font(.caption)
-                    .foregroundStyle(.blue)
+                    .foregroundStyle(.celadon)
             }
         case .finished:
             HStack(spacing: 5) {
@@ -216,11 +219,11 @@ struct QueueView: View {
         case .failed:
             HStack(spacing: 5) {
                 Image(systemName: "exclamationmark.circle.fill")
-                    .foregroundStyle(.pink)
+                    .foregroundStyle(.orange)
                     .font(.caption)
                 Text(item.errorMessage ?? "安装失败")
                     .font(.caption)
-                    .foregroundStyle(.pink)
+                    .foregroundStyle(.orange)
                     .lineLimit(2)
             }
         }

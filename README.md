@@ -4,12 +4,13 @@
 
 ## 功能
 
-- 软件源管理：添加/删除/导出/刷新，兼容 `trollapps://add?url=` 与 `repo[Base64]` 分享码，支持异常源单独管理。
-- 应用浏览：精选、软件源详情、全文搜索、应用详情与历史版本选择。
+- **订阅源（sign.lc 风格）**：青瓷一色、极简卡片、快速添加与批量粘贴导入；支持 JSON 地址、GitHub 仓库 / Releases 页面、`repo[Base64]` 分享码与 `trollapps://add?url=`；异常源可单独重试/删除，支持一键导出全部分享码。
+- 底部导航：已安装（带更新角标）、软件源、浏览、设置。已删除「精选」tab。
+- 应用浏览：软件源详情、全文搜索、应用详情与历史版本选择。
 - **队列静默安装**：通过 TrollStore root helper（`spawnRoot` + `trollstorehelper install`）逐项静默下载安装，不跳转 TrollStore；支持卸载与进度/失败提示。
-- **.tipa 优先**：兼容显式 tipa 字段、GitHub Release 同名 `.tipa` 资源与文件名变体探测；两阶段刷新（先显示源内容，再后台探测），入队时并行后台升级，缺失时回退 `.ipa`，下载阶段再次兜底。
+- **.tipa 优先（仅入队后检测）**：兼容显式 tipa 字段、GitHub Release 同名 `.tipa` 资源与文件名变体探测；软件源刷新不发起网络探测，加入下载队列后并行解析，缺失时回退 `.ipa`，下载阶段再次兜底。
 - **已安装应用（App Store 风格）**：可更新应用置顶显示并提供「全部更新」，其余已安装应用按名称分组；支持检查更新、批量更新与选择模式。
-- **最低系统版本标签**：列表、详情与更新候选显示 `iOS xx+` 徽章，当前系统不满足时橙色提示。
+- **最低系统版本检测（仅入队后触发）**：加入队列后检查 `minOSVersion`，在队列项显示 `iOS xx+` 徽章，不兼容时直接给出提示并阻止下载。
 - **历史版本可选**：应用详情聚合同一 Bundle ID 的全部历史版本（含来源软件源），支持选择并降级安装。
 - GitHub Actions 自动编译并注入 TrollStore entitlements（无需 Apple 证书或描述文件）。
 - 默认订阅源：`https://raw.githubusercontent.com/bebound/AltGallery/master/all-apps.json` 与 `https://kb01111.github.io/Sideload-Sources/source.json`（旧版默认源会自动迁移，自定义源不受影响）。

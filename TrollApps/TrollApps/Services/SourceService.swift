@@ -30,6 +30,7 @@ enum SourceService {
             var resolutions: [String: CachedResolution] = [:]
             var probes: [String: CachedProbe] = [:]
             var githubAssets: [String: CachedAssets] = [:]
+            var etags: [String: String] = [:]
         }
 
         private let cacheTTL: TimeInterval = 24 * 60 * 60
@@ -37,11 +38,14 @@ enum SourceService {
         private var resolutions: [String: CachedResolution] = [:]
         private var probes: [String: CachedProbe] = [:]
         private var githubAssets: [String: CachedAssets] = [:]
+        private var etags: [String: String] = [:]
         private var githubAssetsInflight: [String: Task<[String], Never>] = [:]
         /// Anonymous GitHub API allows 60 requests/hour; cap per launch and
         /// stop immediately on 403/429 so a large source never triggers rate-limit storms.
         private var githubAPIBudget = 12
         private var githubRateLimited = false
+        private var githubRepoAPIBudget = 40
+        private var githubRepoRateLimited = false
         private var persistTask: Task<Void, Never>?
 
         private let snapshotURL: URL? = {
@@ -59,15 +63,19 @@ enum SourceService {
             resolutions = snapshot.resolutions.filter { now.timeIntervalSince($0.value.date) < cacheTTL }
             probes = snapshot.probes.filter { now.timeIntervalSince($0.value.date) < cacheTTL }
             githubAssets = snapshot.githubAssets.filter { now.timeIntervalSince($0.value.date) < githubCacheTTL }
+            etags = snapshot.etags
         }
 
         func clear() {
             resolutions.removeAll()
             probes.removeAll()
             githubAssets.removeAll()
+            etags.removeAll()
             githubAssetsInflight.removeAll()
             githubAPIBudget = 12
             githubRateLimited = false
+            githubRepoAPIBudget = 40
+            githubRepoRateLimited = false
             persistTask?.cancel()
             persistTask = nil
             if let url = snapshotURL {
@@ -132,9 +140,29 @@ enum SourceService {
             githubRateLimited = true
         }
 
+        func canRequestGithubRepoAPI() -> Bool {
+            !githubRepoRateLimited && githubRepoAPIBudget > 0
+        }
+
+        func consumeGithubRepoAPI() {
+            if githubRepoAPIBudget > 0 { githubRepoAPIBudget -= 1 }
+        }
+
+        func markGithubRepoRateLimited() {
+            githubRepoRateLimited = true
+        }
+
+        func etag(for url: String) -> String? { etags[url] }
+
+        func setEtag(_ etag: String, for url: String) {
+            etags[url] = etag
+            schedulePersist()
+        }
+
         private func schedulePersist() {
             guard persistTask == nil, let url = snapshotURL else { return }
-            let snapshot = Snapshot(resolutions: resolutions, probes: probes, githubAssets: githubAssets)
+            let snapshot = Snapshot(resolutions: resolutions, probes: probes,
+                                    githubAssets: githubAssets, etags: etags)
             persistTask = Task { [weak self] in
                 try? await Task.sleep(nanoseconds: 1_500_000_000)
                 guard let self = self else { return }
@@ -194,6 +222,13 @@ enum SourceService {
         guard !trimmed.isEmpty else { return "" }
         if trimmed.contains("://") { return trimmed }
         return "https://" + trimmed
+    }
+
+    /// Compact host label for source cards, e.g. "raw.githubusercontent.com".
+    static func displayHost(for rawURL: String) -> String {
+        guard let components = URLComponents(string: normalizeURL(rawURL)),
+              let host = components.host, !host.isEmpty else { return rawURL }
+        return host.replacingOccurrences(of: "^www\\.", with: "", options: .regularExpression)
     }
 
     /// Stable, short filename for the last-good source JSON snapshot.
@@ -570,44 +605,54 @@ enum SourceService {
         return resolved
     }
 
+    // MARK: - Source kinds
+
+    enum SourceKind: String {
+        case json = "JSON"
+        case github = "GitHub"
+    }
+
+    static func sourceKind(for rawURL: String) -> SourceKind {
+        githubRepoRef(from: rawURL) != nil ? .github : .json
+    }
+
+    struct GitHubRepoRef {
+        let owner: String
+        let repo: String
+        let apiBase: String
+    }
+
+    /// Accepts a GitHub repository root or its /releases page as a source,
+    /// matching LCSign's "paste the Releases URL directly" workflow.
+    static func githubRepoRef(from rawURL: String) -> GitHubRepoRef? {
+        let normalized = normalizeURL(rawURL)
+        guard let components = URLComponents(string: normalized),
+              components.host?.lowercased() == "github.com" else { return nil }
+        let parts = components.path.split(separator: "/").map(String.init)
+        guard parts.count >= 2 else { return nil }
+        let owner = parts[0]
+        let repo = parts[1].replacingOccurrences(of: ".git", with: "")
+        guard !owner.isEmpty, !repo.isEmpty else { return nil }
+        if parts.count >= 3 {
+            let segment = parts[2].lowercased()
+            guard segment == "releases" || segment == "tags" || segment == "tree" else { return nil }
+        }
+        return GitHubRepoRef(owner: owner, repo: repo,
+                             apiBase: "https://api.github.com/repos/\(owner)/\(repo)")
+    }
+
     // MARK: - Fetch
 
-    /// Phase 1: decode JSON only, so the UI can render sources immediately.
-    /// A last-good disk snapshot is used when the network fails temporarily.
-    static func fetchSourceRaw(url rawURL: String) async throws -> Repo {
-        let normalized = normalizeURL(rawURL)
-        guard let url = URL(string: normalized),
-              (url.scheme == "https" || url.scheme == "http") else {
-            throw URLError(.badURL)
+    /// Decodes AltStore / SideStore / LCSign-compatible JSON (object or bare app array).
+    private static func decodeRepo(_ data: Data, normalized: String) throws -> Repo {
+        var repo: Repo
+        let trimmed = data.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.first == UInt8(ascii: "[") {
+            let apps = try JSONDecoder().decode([RepoApp].self, from: data)
+            repo = Repo(name: normalized.lastPathComponent, apps: apps)
+        } else {
+            repo = try JSONDecoder().decode(Repo.self, from: data)
         }
-
-        var request = URLRequest(url: url)
-        request.timeoutInterval = 12
-        request.cachePolicy = .reloadIgnoringLocalCacheData
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-
-        let data: Data
-        do {
-            let (fetched, response) = try await URLSession.shared.data(for: request)
-            if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-                throw URLError(.badServerResponse)
-            }
-            data = fetched
-            if let cacheURL = sourceCacheURL(for: normalized) {
-                let snapshot = fetched
-                Task.detached(priority: .utility) {
-                    let folder = cacheURL.deletingLastPathComponent()
-                    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                    try? snapshot.write(to: cacheURL, options: .atomic)
-                }
-            }
-        } catch {
-            guard let cacheURL = sourceCacheURL(for: normalized),
-                  let cached = try? Data(contentsOf: cacheURL) else { throw error }
-            data = cached
-        }
-
-        var repo = try JSONDecoder().decode(Repo.self, from: data)
         // Materialize top-level fields into `versions` so `versionIndex` always matches.
         // Assign a unique stableID per app so multiple sources containing the same
         // bundleIdentifier never produce duplicate SwiftUI List identifiers.
@@ -617,6 +662,224 @@ enum SourceService {
             copy.sourceURL = normalized
             copy.stableID = "\(normalized)#\(index)"
             return copy
+        }
+        return repo
+    }
+
+    /// Fetches a GitHub repository's releases and synthesises a source from
+    /// .ipa / .tipa assets, so plain GitHub project URLs work like LCSign sources.
+    private static func fetchGitHubRepoSource(ref: GitHubRepoRef,
+                                              normalizedURL: String) async throws -> Repo {
+        guard await cacheStore.canRequestGithubRepoAPI(),
+              let apiURL = URL(string: "\(ref.apiBase)/releases?per_page=10") else {
+            throw URLError(.badServerResponse)
+        }
+        await cacheStore.consumeGithubRepoAPI()
+        var request = URLRequest(url: apiURL)
+        request.timeoutInterval = 8
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        if http.statusCode == 403 || http.statusCode == 429 {
+            await cacheStore.markGithubRepoRateLimited()
+            throw URLError(.badServerResponse)
+        }
+        guard (200...299).contains(http.statusCode),
+              let releases = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]],
+              !releases.isEmpty else {
+            throw URLError(.cannotParseResponse)
+        }
+
+        // Group sibling .ipa and .tipa assets from the same release into a
+        // single version, so queue-only .tipa detection finds explicit .tipa
+        // URLs even when the anonymous GitHub API budget is exhausted.
+        struct ReleaseGroup {
+            let displayName: String
+            let version: String
+            let date: String?
+            let notes: String?
+            var ipa: String?
+            var tipa: String?
+            var allURLs: [String] = []
+            var size: StringOrDouble?
+        }
+        var groups: [String: ReleaseGroup] = [:]
+        var groupOrder: [String] = []
+        for release in releases {
+            let tag = release["tag_name"] as? String ?? ""
+            let releaseName = release["name"] as? String ?? ""
+            let notes = release["body"] as? String
+            let published = release["published_at"] as? String
+            guard let assets = release["assets"] as? [[String: Any]] else { continue }
+            for asset in assets {
+                guard let name = asset["name"] as? String,
+                      let downloadURL = asset["browser_download_url"] as? String else { continue }
+                let ext = pathExtension(of: name)
+                guard ext == "ipa" || ext == "tipa" else { continue }
+                let displayName = appNameFromAsset(name, releaseName: releaseName, repo: ref.repo)
+                let versionString = cleanVersion(tag.isEmpty ? name : tag)
+                let key = "\(slugify(displayName))|\(versionString)"
+                if groups[key] == nil { groupOrder.append(key) }
+                var group = groups[key] ?? ReleaseGroup(displayName: displayName,
+                                                        version: versionString,
+                                                        date: published,
+                                                        notes: notes)
+                group.allURLs.append(downloadURL)
+                if ext == "tipa" {
+                    group.tipa = downloadURL
+                } else {
+                    group.ipa = downloadURL
+                    if let size = (asset["size"] as? NSNumber)?.stringValue {
+                        group.size = .string(size)
+                    }
+                }
+                groups[key] = group
+            }
+        }
+        guard !groupOrder.isEmpty else { throw URLError(.cannotParseResponse) }
+
+        var appsByID: [String: RepoApp] = [:]
+        var appOrder: [String] = []
+        for key in groupOrder {
+            guard let group = groups[key] else { continue }
+            let slug = slugify(group.displayName)
+            let bundleID = "com.github.\(ref.owner.lowercased()).\(ref.repo.lowercased()).\(slug)"
+            let version = AppVersion(version: group.version,
+                                     date: group.date,
+                                     localizedDescription: group.notes,
+                                     downloadURL: group.ipa ?? group.tipa ?? "",
+                                     size: group.size,
+                                     tipaURL: group.tipa,
+                                     extraDownloadURLs: group.allURLs)
+            if var app = appsByID[bundleID] {
+                if !app.versions.contains(where: { $0.downloadURL == version.downloadURL }) {
+                    app.versions.append(version)
+                }
+                appsByID[bundleID] = app
+            } else {
+                appOrder.append(bundleID)
+                appsByID[bundleID] = RepoApp(name: group.displayName,
+                                             bundleIdentifier: bundleID,
+                                             version: group.version,
+                                             versionDate: group.date,
+                                             localizedDescription: group.notes,
+                                             iconURL: "https://github.com/\(ref.owner).png?size=160",
+                                             versions: [version])
+            }
+        }
+        let apps = appOrder.enumerated().compactMap { index, id -> RepoApp? in
+            guard var app = appsByID[id] else { return nil }
+            app.versions.sort { VersionCompare.compare($0.version, $1.version) > 0 }
+            app.version = app.versions.first?.version
+            app.sourceURL = normalizedURL
+            app.stableID = "\(normalizedURL)#\(index)"
+            return app
+        }
+        return Repo(name: ref.repo,
+                    website: "https://github.com/\(ref.owner)/\(ref.repo)",
+                    iconURL: "https://github.com/\(ref.owner).png?size=160",
+                    apps: apps)
+    }
+
+    private static func appNameFromAsset(_ filename: String,
+                                         releaseName: String,
+                                         repo: String) -> String {
+        var stem = (filename as NSString).deletingPathExtension
+        for suffix in ["-unsigned", "_unsigned", "-unencrypted", "-trollstore",
+                       "-signed", "-ipa", "-tipa"] {
+            if stem.lowercased().hasSuffix(suffix) {
+                stem = String(stem.dropLast(suffix.count))
+            }
+        }
+        let tokens = stem.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+        var nameTokens: [String] = []
+        for token in tokens {
+            if token.first?.isNumber == true { break }
+            if token.lowercased() == "v" || token.lowercased() == "version" { break }
+            nameTokens.append(token)
+        }
+        let candidate = nameTokens.joined(separator: " ")
+        if !candidate.isEmpty { return candidate }
+        let fallback = releaseName.isEmpty ? repo : releaseName
+        return fallback.isEmpty ? "应用" : fallback
+    }
+
+    private static func slugify(_ name: String) -> String {
+        let slug = name.lowercased()
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { !$0.isEmpty }
+            .joined(separator: "-")
+        return slug.isEmpty ? "app" : slug
+    }
+
+    private static func cleanVersion(_ raw: String) -> String {
+        raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: #"^[vV]"#, with: "", options: .regularExpression)
+    }
+
+    /// Instant local snapshot first, then incremental refresh with ETag.
+    /// Network failures fall back to the last good snapshot instead of breaking the source.
+    static func fetchSourceRaw(url rawURL: String) async throws -> Repo {
+        let normalized = normalizeURL(rawURL)
+        guard let url = URL(string: normalized),
+              (url.scheme == "https" || url.scheme == "http") else {
+            throw URLError(.badURL)
+        }
+        let cacheURL = sourceCacheURL(for: normalized)
+        let cachedData = cacheURL.flatMap { try? Data(contentsOf: $0) }
+
+        let repo: Repo
+        if let ref = githubRepoRef(from: normalized) {
+            do {
+                repo = try await fetchGitHubRepoSource(ref: ref, normalizedURL: normalized)
+            } catch {
+                if let cachedData = cachedData,
+                   let fallback = try? decodeRepo(cachedData, normalized: normalized) {
+                    return fallback
+                }
+                throw error
+            }
+        } else {
+            var request = URLRequest(url: url)
+            request.timeoutInterval = 12
+            request.cachePolicy = .reloadIgnoringLocalCacheData
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            if let etag = await cacheStore.etag(for: normalized) {
+                request.setValue(etag, forHTTPHeaderField: "If-None-Match")
+            }
+            do {
+                let (fetched, response) = try await URLSession.shared.data(for: request)
+                let data: Data
+                if let http = response as? HTTPURLResponse {
+                    if http.statusCode == 304, let cachedData = cachedData {
+                        data = cachedData
+                    } else if (200...299).contains(http.statusCode) {
+                        data = fetched
+                        if let etag = http.value(forHTTPHeaderField: "ETag") {
+                            await cacheStore.setEtag(etag, for: normalized)
+                        }
+                    } else {
+                        throw URLError(.badServerResponse)
+                    }
+                } else {
+                    data = fetched
+                }
+                repo = try decodeRepo(data, normalized: normalized)
+            } catch {
+                guard let cachedData = cachedData,
+                      let fallback = try? decodeRepo(cachedData, normalized: normalized) else { throw error }
+                return fallback
+            }
+        }
+
+        if let cacheURL = cacheURL, let encoded = try? JSONEncoder().encode(repo) {
+            let snapshot = encoded
+            Task.detached(priority: .utility) {
+                let folder = cacheURL.deletingLastPathComponent()
+                try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                try? snapshot.write(to: cacheURL, options: .atomic)
+            }
         }
         return repo
     }

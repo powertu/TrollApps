@@ -265,6 +265,34 @@ struct RepoApp: Codable, Identifiable, Hashable {
         try c.encode(versions, forKey: .versions)
     }
 
+    init(name: String,
+         subtitle: String? = nil,
+         bundleIdentifier: String? = nil,
+         version: String? = nil,
+         versionDate: String? = nil,
+         size: StringOrDouble? = nil,
+         minOSVersion: String? = nil,
+         downloadURL: String? = nil,
+         developerName: String? = nil,
+         localizedDescription: String? = nil,
+         iconURL: String = "",
+         screenshotURLs: [String] = [],
+         versions: [AppVersion] = []) {
+        self.name = name
+        self.subtitle = subtitle
+        self.bundleIdentifier = bundleIdentifier
+        self.version = version
+        self.versionDate = versionDate
+        self.size = size
+        self.minOSVersion = minOSVersion
+        self.downloadURL = downloadURL
+        self.developerName = developerName
+        self.localizedDescription = localizedDescription
+        self.iconURL = iconURL
+        self.screenshotURLs = screenshotURLs
+        self.versions = versions
+    }
+
     /// Versions in source order, with top-level fields synthesized at index 0
     /// when they describe a download not already present in `versions`.
     var availableVersions: [AppVersion] {
@@ -325,7 +353,7 @@ enum OSRequirement {
         guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return true }
         let digits = raw.components(separatedBy: CharacterSet.decimalDigits.inverted)
             .filter { !$0.isEmpty }
-        guard let first = digits.first else { return true }
+        guard digits.first != nil else { return true }
         let normalized = digits.prefix(3).joined(separator: ".")
         let device = UIDevice.current.systemVersion
         return VersionCompare.compare(device, normalized) >= 0
@@ -375,6 +403,22 @@ struct Repo: Codable, Identifiable, Hashable {
         featuredApps = try c.decodeIfPresent([String].self, forKey: .featuredApps)
         tintColor = try c.decodeIfPresent(String.self, forKey: .tintColor)
         apps = try c.decodeIfPresent([RepoApp].self, forKey: .apps) ?? []
+    }
+
+    init(name: String? = nil,
+         website: String? = nil,
+         iconURL: String? = nil,
+         headerURL: String? = nil,
+         featuredApps: [String]? = nil,
+         tintColor: String? = nil,
+         apps: [RepoApp] = []) {
+        self.name = name
+        self.website = website
+        self.iconURL = iconURL
+        self.headerURL = headerURL
+        self.featuredApps = featuredApps
+        self.tintColor = tintColor
+        self.apps = apps
     }
 
     func encode(to encoder: Encoder) throws {
@@ -451,7 +495,11 @@ struct QueueItem: Identifiable, Equatable, Hashable {
     var bundleIdentifier: String?
     var downloadURL: String?
     var fallbackDownloadURL: String?
+    /// Resolved only after the item enters the queue (nil before detection).
     var format: PackageFormat?
+    /// Declared minimum OS version, evaluated only after the item enters the queue.
+    var minOSVersion: String?
+    var osSatisfied: Bool?
     var progress: Double = 0
     var errorMessage: String?
     var phase: QueuePhase = .waiting
@@ -465,6 +513,8 @@ struct QueueItem: Identifiable, Equatable, Hashable {
          downloadURL: String? = nil,
          fallbackDownloadURL: String? = nil,
          format: PackageFormat? = nil,
+         minOSVersion: String? = nil,
+         osSatisfied: Bool? = nil,
          phase: QueuePhase = .waiting) {
         self.id = id
         self.action = action
@@ -474,6 +524,8 @@ struct QueueItem: Identifiable, Equatable, Hashable {
         self.downloadURL = downloadURL
         self.fallbackDownloadURL = fallbackDownloadURL
         self.format = format
+        self.minOSVersion = minOSVersion
+        self.osSatisfied = osSatisfied
         self.phase = phase
     }
 }

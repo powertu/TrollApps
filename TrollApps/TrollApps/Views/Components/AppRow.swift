@@ -8,8 +8,6 @@
 import SwiftUI
 
 struct AppRow: View {
-    @EnvironmentObject var state: AppState
-
     let app: RepoApp
     var showScreenshots: Bool = false
 
@@ -46,28 +44,12 @@ struct AppRow: View {
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
-                    HStack(spacing: 6) {
-                        if let version = version, !version.displayVersion.isEmpty {
-                            Text(version.displayVersion)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
-                        if let version = version {
-                            let rawOS = version.minOSVersion ?? app.minOSVersion
-                            OSBadge(label: OSRequirement.label(for: rawOS),
-                                    satisfied: OSRequirement.isSatisfied(rawOS))
-                        }
-                        if let version = version, let format = state.resolvedFormat(for: version) {
-                            Text(format.displayName)
-                                .font(.caption2.weight(.bold))
-                                .foregroundStyle(format == .tipa ? Color.pink : Color.blue)
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1)
-                                .background(
-                                    (format == .tipa ? Color.pink : Color.blue).opacity(0.12),
-                                    in: Capsule()
-                                )
-                        }
+                    // TIPA format and minimum OS checks run only after the app
+                    // enters the download queue, so the catalogue stays instant.
+                    if let version = version, !version.displayVersion.isEmpty {
+                        Text(version.displayVersion)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
                     }
                 }
                 Spacer(minLength: 4)

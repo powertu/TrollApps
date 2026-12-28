@@ -13,6 +13,7 @@ struct TrollAppsApp: App {
         WindowGroup {
             RootView()
                 .environmentObject(appState)
+                .tint(Color.celadon)
                 .environment(\.locale, Locale(identifier: appState.appLanguage.isEmpty
                                                ? Locale.current.identifier
                                                : appState.appLanguage))

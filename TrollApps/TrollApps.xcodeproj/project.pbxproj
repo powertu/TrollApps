@@ -21,7 +21,6 @@
 		7D0B75EE51F320E829EE1C3D /* AppRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 383755FFE4038DD30DF741D4 /* AppRow.swift */; };
 		A1070CA79D51CFF59BCEF365 /* RemoteImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37324E68D52B4F2312670076 /* RemoteImage.swift */; };
 		291295616A9E2568460BE73D /* ViewHelpers.swift in Sources */ = {isa = PBXBuildFile; fileRef = BFED9142508046CB506630CF /* ViewHelpers.swift */; };
-		7630136D0B7811DCA9F0F7B2 /* FeaturedView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20C6D182F5AC3C66B020B123 /* FeaturedView.swift */; };
 		CDA0641572C6973DE4AC4F7A /* InstalledView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E9559FA549DC58F6FC8AB62 /* InstalledView.swift */; };
 		D2E97CF81A2A042B9BDF3280 /* QueueView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9FADDB7EF7307B6F7A2B6F3 /* QueueView.swift */; };
 		0379D205A15FC6BC0CCAF6DD /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA064D7886625FBBCCE37D30 /* RootView.swift */; };
@@ -48,7 +47,6 @@
 		383755FFE4038DD30DF741D4 /* AppRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppRow.swift"; sourceTree = "<group>"; };
 		37324E68D52B4F2312670076 /* RemoteImage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RemoteImage.swift"; sourceTree = "<group>"; };
 		BFED9142508046CB506630CF /* ViewHelpers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ViewHelpers.swift"; sourceTree = "<group>"; };
-		20C6D182F5AC3C66B020B123 /* FeaturedView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "FeaturedView.swift"; sourceTree = "<group>"; };
 		0E9559FA549DC58F6FC8AB62 /* InstalledView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "InstalledView.swift"; sourceTree = "<group>"; };
 		A9FADDB7EF7307B6F7A2B6F3 /* QueueView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "QueueView.swift"; sourceTree = "<group>"; };
 		AA064D7886625FBBCCE37D30 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RootView.swift"; sourceTree = "<group>"; };
@@ -132,7 +130,6 @@
 				4EA716E11F5DBBA3266E6FCB /* AppDetailView.swift */,
 				A691831E32CD5CA8FE9BDA3A /* BrowseView.swift */,
 				5ED69ED434D41CDDEA20C80C /* Components */,
-				20C6D182F5AC3C66B020B123 /* FeaturedView.swift */,
 				0E9559FA549DC58F6FC8AB62 /* InstalledView.swift */,
 				A9FADDB7EF7307B6F7A2B6F3 /* QueueView.swift */,
 				AA064D7886625FBBCCE37D30 /* RootView.swift */,
@@ -234,7 +231,6 @@
 				7D0B75EE51F320E829EE1C3D /* AppRow.swift in Sources */,
 				A1070CA79D51CFF59BCEF365 /* RemoteImage.swift in Sources */,
 				291295616A9E2568460BE73D /* ViewHelpers.swift in Sources */,
-				7630136D0B7811DCA9F0F7B2 /* FeaturedView.swift in Sources */,
 				CDA0641572C6973DE4AC4F7A /* InstalledView.swift in Sources */,
 				D2E97CF81A2A042B9BDF3280 /* QueueView.swift in Sources */,
 				0379D205A15FC6BC0CCAF6DD /* RootView.swift in Sources */,

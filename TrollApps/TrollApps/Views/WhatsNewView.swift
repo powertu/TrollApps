@@ -11,6 +11,12 @@ struct WhatsNewView: View {
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
+                    section("3.4.0 底部导航与订阅源重写") {
+                        Label("删除「精选」tab，底部顺序调整为：已安装、软件源、浏览、设置", systemImage: "rectangle.bottomthird.inset.filled")
+                        Label("订阅源界面按 sign.lc 风格重写：青瓷一色、极简卡片、快速添加与批量粘贴导入", systemImage: "shippingbox")
+                        Label("新增 GitHub 仓库 / Releases 页面直接作为订阅源，自动聚合 .ipa / .tipa 资产与历史版本", systemImage: "link.badge.plus")
+                        Label("TIPA 筛选与最低系统版本检测仅在加入下载队列后触发，浏览与刷新保持即时", systemImage: "bolt.fill")
+                    }
                     section("3.3.1 首次启动与软件源刷新优化") {
                         Label("软件源刷新只下载并展示 JSON，TIPA 探测改为后台有预算执行，首屏秒开", systemImage: "bolt.fill")
                         Label("探测结果持久化缓存（24 小时），再次打开无需重复上千次网络探测", systemImage: "internaldrive")

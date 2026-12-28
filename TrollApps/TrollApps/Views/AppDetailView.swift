@@ -90,25 +90,9 @@ struct AppDetailView: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                 if let option = currentOption {
-                    HStack(spacing: 6) {
-                        Text(option.displayVersion)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        let rawOS = option.version.minOSVersion ?? option.app.minOSVersion
-                        OSBadge(label: OSRequirement.label(for: rawOS),
-                                satisfied: OSRequirement.isSatisfied(rawOS))
-                        if let format = state.resolvedFormat(for: option.version) {
-                            Text(format.displayName)
-                                .font(.caption2.weight(.bold))
-                                .foregroundStyle(format == .tipa ? Color.pink : Color.blue)
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1)
-                                .background(
-                                    (format == .tipa ? Color.pink : Color.blue).opacity(0.12),
-                                    in: Capsule()
-                                )
-                        }
-                    }
+                    Text(option.displayVersion)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
                 HStack(spacing: 8) {
                     if let option = currentOption {
@@ -129,20 +113,10 @@ struct AppDetailView: View {
             Text("可选历史版本 (\(options.count))")
                 .font(.headline)
             ForEach(options) { option in
-                let rawOS = option.version.minOSVersion ?? option.app.minOSVersion
                 HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 6) {
-                            Text(option.displayVersion)
-                                .font(.subheadline.weight(.medium))
-                            if let format = option.format {
-                                Text(format.displayName)
-                                    .font(.caption2.weight(.bold))
-                                    .foregroundStyle(format == .tipa ? Color.pink : Color.blue)
-                            }
-                            OSBadge(label: OSRequirement.label(for: rawOS),
-                                    satisfied: OSRequirement.isSatisfied(rawOS))
-                        }
+                        Text(option.displayVersion)
+                            .font(.subheadline.weight(.medium))
                         Text("来源：\(option.sourceName)")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
@@ -154,7 +128,7 @@ struct AppDetailView: View {
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
-                    .tint(option.id == currentOption?.id ? .pink : .blue)
+                    .tint(.celadon)
                     .disabled(state.isProcessingQueue)
                 }
                 .padding(.vertical, 3)

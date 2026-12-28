@@ -1,8 +1,9 @@
 //
 //  AddSourceView.swift
-//  iOS 16 / iPadOS 17 safe source input sheet.
-//  No List / Form / presentationDetents: on iOS 16 a TextField hosted inside a
-//  diffable-data-source List can crash while typing or when the keyboard appears.
+//  LCSign-inspired one-tap source import.
+//  Paste JSON URLs, GitHub repository / Releases pages, repo[Base64] share codes
+//  or a multi-line list — everything is read in one pass.
+//  iOS 16 / iPadOS 17 safe: ScrollView + VStack + TextEditor (no List / Form).
 //
 
 import SwiftUI
@@ -11,52 +12,186 @@ struct AddSourceView: View {
     @EnvironmentObject var state: AppState
     @State private var urlText = ""
     @State private var isAdding = false
+    @State private var lastResult: ImportResult?
+
+    private struct ImportResult {
+        let added: Int
+        let failed: Int
+        let duplicates: Int
+    }
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("软件源地址")
-                            .font(.headline)
-                        TextField("https://example.com/apps.json", text: $urlText)
-                            .textFieldStyle(.roundedBorder)
-                            .keyboardType(.URL)
-                            .autocorrectionDisabled()
-                            .textInputAutocapitalization(.never)
-                        Text("支持 JSON 软件源地址、repo[Base64] 分享码，或 trollapps://add?url= 链接。")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 14) {
+                    introCard
+                    inputCard
+                    if let result = lastResult {
+                        resultCard(result)
                     }
-
-                    HStack(spacing: 10) {
-                        Button(isAdding ? "正在验证…" : "添加") {
-                            submit()
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.regular)
-                        .disabled(isAdding || urlText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-
-                        Button("从剪贴板粘贴") {
-                            if let text = UIPasteboard.general.string, !text.isEmpty {
-                                urlText = text
-                            }
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.regular)
-                    }
+                    defaultsCard
                 }
-                .padding(20)
+                .padding(14)
             }
             .background(Color(.systemGroupedBackground))
-            .navigationTitle("添加软件源")
+            .navigationTitle("导入订阅源")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("取消") { state.activeSheet = nil }
+                    Button("完成") { state.activeSheet = nil }
                 }
             }
         }
+    }
+
+    private var introCard: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("粘贴即读")
+                .font(.title3.weight(.semibold))
+            Text("支持 JSON 软件源、GitHub 仓库或 Releases 页面、repo[Base64] 分享码；换行或逗号分隔可一次导入多个。")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                formatTag("JSON")
+                formatTag("GitHub")
+                formatTag("分享码")
+            }
+            .padding(.top, 2)
+        }
+        .cardStyle()
+    }
+
+    private func formatTag(_ text: String) -> some View {
+        Text(text)
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(.celadon)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(Color.celadonTint, in: Capsule())
+    }
+
+    private var inputCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("源地址")
+                    .font(.subheadline.weight(.medium))
+                Spacer()
+                Button("从剪贴板粘贴") {
+                    if let text = UIPasteboard.general.string, !text.isEmpty {
+                        urlText = text
+                        lastResult = nil
+                    }
+                }
+                .font(.caption.weight(.medium))
+                .tint(.celadon)
+                .disabled(isAdding)
+            }
+
+            TextEditor(text: $urlText)
+                .font(.footnote)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .frame(minHeight: 140)
+                .padding(8)
+                .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(Color.celadon.opacity(0.35), lineWidth: 1)
+                )
+                .overlay(alignment: .topLeading) {
+                    if urlText.isEmpty {
+                        Text("https://example.com/apps.json\nhttps://github.com/owner/repo/releases")
+                            .font(.footnote)
+                            .foregroundStyle(Color(.tertiaryLabel))
+                            .padding(.horizontal, 13)
+                            .padding(.vertical, 16)
+                            .allowsHitTesting(false)
+                    }
+                }
+
+            HStack(spacing: 10) {
+                Button {
+                    submit()
+                } label: {
+                    HStack(spacing: 6) {
+                        if isAdding { ProgressView().controlSize(.small) }
+                        Text(isAdding ? "正在读取…" : "读取并导入")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .tint(.celadon)
+                .disabled(isAdding || urlText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                if !urlText.isEmpty {
+                    Button {
+                        urlText = ""
+                        lastResult = nil
+                    } label: {
+                        Image(systemName: "xmark.circle")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.large)
+                    .tint(.secondary)
+                }
+            }
+        }
+        .cardStyle()
+    }
+
+    private func resultCard(_ result: ImportResult) -> some View {
+        HStack(spacing: 12) {
+            stat("成功", value: result.added, tint: .celadon)
+            stat("失败", value: result.failed, tint: .orange)
+            stat("重复", value: result.duplicates, tint: .secondary)
+            Spacer()
+            Button("完成") { state.activeSheet = nil }
+                .font(.subheadline.weight(.medium))
+                .tint(.celadon)
+        }
+        .cardStyle()
+    }
+
+    private func stat(_ title: String, value: Int, tint: Color) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("\(value)")
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(tint)
+                .monospacedDigit()
+            Text(title)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var defaultsCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("官方默认源")
+                .font(.subheadline.weight(.medium))
+            ForEach(AppState.defaultSources, id: \.self) { url in
+                Button {
+                    if !urlText.isEmpty { urlText += "\n" }
+                    urlText += url
+                    lastResult = nil
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "plus.circle")
+                            .foregroundStyle(.celadon)
+                            .font(.caption)
+                        Text(url)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(.plain)
+                .disabled(isAdding)
+            }
+        }
+        .cardStyle()
     }
 
     @MainActor
@@ -66,11 +201,14 @@ struct AddSourceView: View {
         guard !raw.isEmpty else { return }
         isAdding = true
         Task { @MainActor in
-            let added = await state.addSource(raw)
+            let result = await state.addSources(raw)
             isAdding = false
-            if added {
+            lastResult = ImportResult(added: result.added, failed: result.failed, duplicates: result.duplicates)
+            if result.added > 0 || result.failed > 0 {
                 urlText = ""
-                state.activeSheet = nil
+            }
+            if result.added == 0 && result.failed == 0 && result.duplicates == 0 {
+                state.alert = AppAlert(title: "未识别到软件源", message: "请检查输入内容是否为有效的地址或分享码。")
             }
         }
     }

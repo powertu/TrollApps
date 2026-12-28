@@ -13,6 +13,10 @@ extension Array {
 }
 
 extension Color {
+    /// LCSign-inspired celadon accent ("碧潭一色，简洁如纸").
+    static let celadon = Color(.sRGB, red: 0.24, green: 0.60, blue: 0.55)
+    static let celadonTint = Color.celadon.opacity(0.12)
+
     init?(hex: String) {
         var sanitized = hex.trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "#", with: "")
@@ -33,7 +37,7 @@ struct CardBackground: ViewModifier {
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .fill(Color(.secondarySystemGroupedBackground))
             )
     }
@@ -54,7 +58,7 @@ struct OSBadge: View {
 
     var body: some View {
         if let label = label, !label.isEmpty {
-            let tint: Color = satisfied ? .teal : .orange
+            let tint: Color = satisfied ? .celadon : .orange
             Text(label)
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(tint)

@@ -54,9 +54,10 @@ struct RootView: View {
 
     private var tabContent: some View {
         TabView(selection: $selectedTab) {
-            FeaturedView()
-                .tabItem { Label("精选", systemImage: "star.fill") }
+            InstalledView()
+                .tabItem { Label("已安装", systemImage: "app.badge.checkmark") }
                 .tag(0)
+                .badge(state.updateCandidates.count)
 
             SourcesView()
                 .tabItem { Label("软件源", systemImage: "shippingbox") }
@@ -66,11 +67,11 @@ struct RootView: View {
                 .tabItem { Label("浏览", systemImage: "magnifyingglass") }
                 .tag(2)
 
-            InstalledView()
-                .tabItem { Label("已安装", systemImage: "app.badge.checkmark") }
+            SettingsView()
+                .tabItem { Label("设置", systemImage: "gearshape") }
                 .tag(3)
-                .badge(state.updateCandidates.count)
         }
+        .tint(Color.celadon)
     }
 
     private func handleURL(_ url: URL) {
