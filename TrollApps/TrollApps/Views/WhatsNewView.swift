@@ -11,6 +11,12 @@ struct WhatsNewView: View {
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
+                    section("3.8.0 队列半屏面板与界面流畅性") {
+                        Label("下载队列改为自绘底部面板，默认半屏显示；拖动顶部小横条上滑展开、下滑收起到半屏，再下滑最小化为 Tab 栏上方的小横条（点击小横条或上滑可重新呼出）", systemImage: "rectangle.bottomthird.inset.filled")
+                        Label("下载进度从 AppState 拆分到独立的 QueueProgressStore，只刷新下载行、底部进度栏与小横条，不再带动整个界面重绘", systemImage: "bolt.fill")
+                        Label("点击更新入队改为整批一次提交，TIPA 探测结果合并落库；应用合并列表、可更新列表与已安装排序全部按需缓存", systemImage: "square.stack.3d.down.right")
+                        Label("队列面板使用单个轻量弹簧动画呈现与关闭，不再依赖 UIKit Sheet，打开与关闭更跟手", systemImage: "sparkles")
+                    }
                     section("3.7.2 修复 iOS 16.1 字符串内存损坏闪退") {
                         Label("彻底移除软件源刷新中的子任务并发：改为顺序 async/await，字符串不再跨并发任务边界传递，消除 String 缓冲悬垂导致的 EXC_BAD_ACCESS", systemImage: "exclamationmark.octagon")
                         Label("缓存快照落盘与 TIPA 解析也改为纯 GCD / 顺序执行，避免 Swift 5.7 并发运行时的内存竞态", systemImage: "checkmark.shield")

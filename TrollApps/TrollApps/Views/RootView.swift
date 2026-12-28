@@ -1,23 +1,63 @@
 //
 //  RootView.swift
-//  Single presentation coordinator (one sheet at a time) + native TabView.
-//  No .presentationDetents / custom sheet presentation controllers on iOS 16,
-//  which are a common source of UIPresentationController crashes.
+//  Native TabView + custom, gesture-driven queue panel.
 //
-//  When the queue sheet is dismissed while tasks are still running, a compact
-//  bar stays pinned above the tab bar; tapping or swiping it up reopens the queue.
+//  The download queue is no longer a UIKit sheet: it is a lightweight overlay
+//  inside the root ZStack that opens at half screen, expands to full height
+//  when the grabber bar (小横条) is dragged up, collapses back to half when
+//  dragged down, and minimizes to the persistent mini bar above the tab bar
+//  when dragged down again. This removes the UIPresentationController stalls
+//  on iOS 16 and makes opening/closing the queue a single cheap spring.
+//
+//  Other sheets (whatsNew / addSource) still use the single coordinated
+//  system sheet so two UIKit presentations can never overlap.
+//
+//  Performance: RootView no longer reads per-tick download progress from
+//  AppState. High-frequency progress is rendered by QueueMiniBar (and queue
+//  rows / footer) which observe QueueProgressStore directly.
 //
 
 import SwiftUI
+import Combine
+
+private struct PresentationFlags: Equatable {
+    let queuePanel: Bool
+    let miniBar: Bool
+}
 
 struct RootView: View {
     @EnvironmentObject var state: AppState
     @State private var selectedTab = 0
+    @State private var queueDetent: QueuePanelDetent = .half
+    @State private var pendingDetent: QueuePanelDetent = .half
+    @State private var metricsRevision = 0
 
     private var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
 
+    private var isQueuePresented: Bool { state.activeSheet == .queue }
+
     private var showQueueBar: Bool {
-        state.activeSheet != .queue && state.hasActiveQueueTasks
+        !isQueuePresented && state.hasActiveQueueTasks
+    }
+
+    private var presentation: PresentationFlags {
+        PresentationFlags(queuePanel: isQueuePresented, miniBar: showQueueBar)
+    }
+
+    private var metrics: QueuePanelMetrics {
+        _ = metricsRevision
+        return DeviceMetrics.panelMetrics
+    }
+
+    /// System sheet binding for non-queue sheets only; the queue is rendered
+    /// by the custom overlay below.
+    private var systemSheet: Binding<AppSheet?> {
+        Binding(get: {
+            state.activeSheet == .queue ? nil : state.activeSheet
+        }, set: { newValue in
+            guard state.activeSheet != .queue else { return }
+            state.activeSheet = newValue
+        })
     }
 
     var body: some View {
@@ -25,12 +65,12 @@ struct RootView: View {
             Group {
                 if isPad {
                     tabContent
-                        .fullScreenCover(item: $state.activeSheet) { sheet in
+                        .fullScreenCover(item: systemSheet) { sheet in
                             sheetContent(sheet)
                         }
                 } else {
                     tabContent
-                        .sheet(item: $state.activeSheet) { sheet in
+                        .sheet(item: systemSheet) { sheet in
                             sheetContent(sheet)
                         }
                 }
@@ -47,8 +87,14 @@ struct RootView: View {
             .onChange(of: selectedTab) { _ in
                 DispatchQueue.main.async { KeyboardDismiss.hide() }
             }
-            .onChange(of: state.activeSheet) { _ in
+            .onChange(of: state.activeSheet) { newValue in
                 DispatchQueue.main.async { KeyboardDismiss.hide() }
+                if newValue == .queue {
+                    // Always apply the requested detent before the panel enters;
+                    // AppState-initiated opens default to half screen.
+                    queueDetent = pendingDetent
+                    pendingDetent = .half
+                }
             }
             // Detach from the view's task lifetime so SwiftUI tab/sheet
             // transitions cannot cancel an in-flight source refresh.
@@ -59,91 +105,72 @@ struct RootView: View {
             .onOpenURL { url in
                 handleURL(url)
             }
+            .onReceive(NotificationCenter.default.publisher(for: UIDevice.orientationDidChangeNotification)) { _ in
+                DispatchQueue.main.async {
+                    metricsRevision &+= 1
+                }
+            }
+
+            // MARK: Queue panel overlay (half by default)
+
+            if isQueuePresented {
+                Color.black.opacity(0.28)
+                    .ignoresSafeArea()
+                    .contentShape(Rectangle())
+                    .onTapGesture { handleScrimTap() }
+                    .transition(.opacity)
+                    .zIndex(1)
+
+                QueuePanelView(detent: $queueDetent, metrics: metrics)
+                    .transition(.move(edge: .bottom))
+                    .zIndex(2)
+            }
+
+            // MARK: Persistent mini bar while tasks are active
 
             if showQueueBar {
-                queueMiniBar
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 56 + DeviceMetrics.bottomSafeArea)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                QueueMiniBar(store: state.progressStore) { detent in
+                    openQueue(detent)
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 56 + metrics.bottomInset)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .zIndex(3)
             }
         }
-        .animation(.spring(response: 0.3, dampingFraction: 0.85), value: showQueueBar)
+        .animation(.spring(response: 0.36, dampingFraction: 0.88), value: presentation)
     }
 
-    // MARK: - Persistent queue mini bar
+    // MARK: - Queue presentation
 
-    private var queueMiniBar: some View {
-        HStack(spacing: 10) {
-            if state.isProcessingQueue {
-                ProgressView()
-                    .controlSize(.small)
-            } else {
-                Image(systemName: "arrow.down.circle.fill")
-                    .font(.subheadline)
-                    .foregroundStyle(.celadon)
+    private func openQueue(_ detent: QueuePanelDetent) {
+        pendingDetent = detent
+        if state.activeSheet == .queue {
+            withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                queueDetent = detent
             }
-            VStack(alignment: .leading, spacing: 2) {
-                Text("下载队列 · \(state.queue.count) 项")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                HStack(spacing: 6) {
-                    if state.isProcessingQueue {
-                        Text(state.queue.first { $0.phase == .downloading || $0.phase == .installing }?.name
-                             ?? "正在整理队列…")
-                            .lineLimit(1)
-                        if state.queueTotalSpeed > 0 {
-                            Text(DownloadFormat.speed(state.queueTotalSpeed))
-                                .foregroundStyle(.celadon)
-                                .monospacedDigit()
-                        }
-                    } else if state.retryableFailedCount > 0 {
-                        Text("\(state.retryableFailedCount) 项失败，点击重试")
-                            .foregroundStyle(.orange)
-                    } else {
-                        Text("上滑或点击查看队列")
-                    }
-                }
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-            }
-            Spacer(minLength: 4)
-            Text("\(Int(state.queueOverallProgress * 100))%")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.celadon)
-                .monospacedDigit()
-            Image(systemName: "chevron.up")
-                .font(.caption.weight(.bold))
-                .foregroundStyle(.celadon)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 9)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(Color.celadon.opacity(0.35), lineWidth: 1)
-        )
-        .shadow(color: Color.black.opacity(0.12), radius: 8, y: 3)
-        .contentShape(Rectangle())
-        .onTapGesture {
+        } else {
             state.activeSheet = .queue
         }
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 10)
-                .onEnded { value in
-                    if value.translation.height < -18 {
-                        state.activeSheet = .queue
-                    }
-                }
-        )
+    }
+
+    private func handleScrimTap() {
+        if queueDetent == .expanded {
+            withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                queueDetent = .half
+            }
+        } else {
+            // Minimize to the mini bar; active tasks stay reachable.
+            state.activeSheet = nil
+        }
     }
 
     @ViewBuilder
     private func sheetContent(_ sheet: AppSheet) -> some View {
         switch sheet {
         case .queue:
-            QueueView()
+            // Never reached: .queue is rendered by the custom overlay.
+            EmptyView()
         case .whatsNew:
             WhatsNewView()
         case .addSource:
@@ -186,5 +213,118 @@ struct RootView: View {
                 state.alert = AppAlert(title: "已添加软件源", message: SourceService.normalizeURL(value))
             }
         }
+    }
+}
+
+// MARK: - Persistent queue mini bar
+
+/// Lives above the tab bar whenever the queue is minimized with work left.
+/// Observes QueueProgressStore for live speed / percentage so progress ticks
+/// never re-render RootView or the tab content.
+private struct QueueMiniBar: View {
+    @EnvironmentObject var state: AppState
+    @ObservedObject var store: QueueProgressStore
+    let onOpen: (QueuePanelDetent) -> Void
+
+    private var activeItem: QueueItem? {
+        state.queue.first { $0.phase == .downloading || $0.phase == .installing }
+    }
+
+    private var activeSpeed: Double {
+        guard let active = store.active,
+              let item = state.queue.first(where: { $0.id == active.id }),
+              item.phase == .downloading else { return 0 }
+        return active.speed
+    }
+
+    private var overallProgress: Double {
+        guard !state.queue.isEmpty else { return 0 }
+        var sum = 0.0
+        for item in state.queue {
+            switch item.phase {
+            case .finished:
+                sum += 1
+            case .downloading:
+                if let active = store.active, active.id == item.id {
+                    sum += active.fraction
+                }
+            default:
+                break
+            }
+        }
+        return sum / Double(state.queue.count)
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            if state.isProcessingQueue {
+                ProgressView()
+                    .controlSize(.small)
+            } else {
+                Image(systemName: "arrow.down.circle.fill")
+                    .font(.subheadline)
+                    .foregroundStyle(.celadon)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text("下载队列 · \(state.queue.count) 项")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                HStack(spacing: 6) {
+                    if state.isProcessingQueue {
+                        Text(activeItem?.name ?? "正在整理队列…")
+                            .lineLimit(1)
+                        if activeSpeed > 0 {
+                            Text(DownloadFormat.speed(activeSpeed))
+                                .foregroundStyle(.celadon)
+                                .monospacedDigit()
+                        }
+                    } else if state.retryableFailedCount > 0 {
+                        Text("\(state.retryableFailedCount) 项失败，点击重试")
+                            .foregroundStyle(.orange)
+                    } else {
+                        Text("上滑或点击展开队列")
+                    }
+                }
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            Text("\(Int(overallProgress * 100))%")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.celadon)
+                .monospacedDigit()
+            Image(systemName: "chevron.up")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(.celadon)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Color.celadon.opacity(0.35), lineWidth: 1)
+        )
+        .shadow(color: Color.black.opacity(0.12), radius: 8, y: 3)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            onOpen(.half)
+        }
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 10)
+                .onEnded { value in
+                    let translation = value.translation.height
+                    let projected = value.predictedEndTranslation.height
+                    guard translation < -18 || projected < -40 else { return }
+                    // A short swipe opens the half-screen queue; a long / fast
+                    // upward swipe opens it fully expanded.
+                    if projected < -140 {
+                        onOpen(.expanded)
+                    } else {
+                        onOpen(.half)
+                    }
+                }
+        )
     }
 }

@@ -14,8 +14,7 @@ struct InstalledView: View {
     @State private var isChecking = false
 
     private var installed: [InstalledApp] {
-        state.installedApps.filter { $0.isTrollStore }
-            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        state.sortedTrollStoreApps
     }
 
     private var candidates: [String: UpdateCandidate] { state.updateCandidatesByBundleID }

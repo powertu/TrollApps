@@ -7,6 +7,7 @@
 	objects = {
 /* Begin PBXBuildFile section */
 		27638E3013D75ADEBBE65280 /* AppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 765C451E4C406B64FDEC3E37 /* AppState.swift */; };
+		25DA857CE97AA330DE2403E6 /* QueueProgressStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55609FFF49A545FA765D7FB0 /* QueueProgressStore.swift */; };
 		DA4F73F6A1DD01B4193035C9 /* SourceModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64D1E9B55FBD2EE4B71840B9 /* SourceModels.swift */; };
 		E036B4499EEC74C99EC1910C /* DownloadService.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA14FE8FCE049C7004D278BA /* DownloadService.swift */; };
 		1875F8063CFD830189B8C557 /* FuzzySearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7CCC05ACD1EA269CAABA18F /* FuzzySearch.swift */; };
@@ -35,6 +36,7 @@
 /* End PBXBuildFile section */
 /* Begin PBXFileReference section */
 		765C451E4C406B64FDEC3E37 /* AppState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppState.swift"; sourceTree = "<group>"; };
+		55609FFF49A545FA765D7FB0 /* QueueProgressStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "QueueProgressStore.swift"; sourceTree = "<group>"; };
 		64D1E9B55FBD2EE4B71840B9 /* SourceModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SourceModels.swift"; sourceTree = "<group>"; };
 		DA14FE8FCE049C7004D278BA /* DownloadService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "DownloadService.swift"; sourceTree = "<group>"; };
 		D7CCC05ACD1EA269CAABA18F /* FuzzySearch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "FuzzySearch.swift"; sourceTree = "<group>"; };
@@ -103,6 +105,7 @@
 			isa = PBXGroup;
 			children = (
 				765C451E4C406B64FDEC3E37 /* AppState.swift */,
+				55609FFF49A545FA765D7FB0 /* QueueProgressStore.swift */,
 			);
 			path = "Managers";
 			sourceTree = "<group>";
@@ -223,6 +226,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				27638E3013D75ADEBBE65280 /* AppState.swift in Sources */,
+				25DA857CE97AA330DE2403E6 /* QueueProgressStore.swift in Sources */,
 				DA4F73F6A1DD01B4193035C9 /* SourceModels.swift in Sources */,
 				E036B4499EEC74C99EC1910C /* DownloadService.swift in Sources */,
 				1875F8063CFD830189B8C557 /* FuzzySearch.swift in Sources */,

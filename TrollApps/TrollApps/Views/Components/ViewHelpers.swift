@@ -7,12 +7,31 @@ import SwiftUI
 import UIKit
 
 enum DeviceMetrics {
-    /// Bottom safe area inset of the key window (home indicator on modern iPhones).
-    static var bottomSafeArea: CGFloat {
+    private static var keyWindow: UIWindow? {
         UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }
             .flatMap { $0.windows }
-            .first { $0.isKeyWindow }?.safeAreaInsets.bottom ?? 0
+            .first { $0.isKeyWindow }
+    }
+
+    /// Bottom safe area inset of the key window (home indicator on modern iPhones).
+    static var bottomSafeArea: CGFloat {
+        keyWindow?.safeAreaInsets.bottom ?? 0
+    }
+
+    static var topSafeArea: CGFloat {
+        keyWindow?.safeAreaInsets.top ?? 0
+    }
+
+    static var screenBounds: CGRect {
+        keyWindow?.bounds ?? UIScreen.main.bounds
+    }
+
+    /// Live geometry for the half-screen queue panel.
+    static var panelMetrics: QueuePanelMetrics {
+        QueuePanelMetrics(screenHeight: screenBounds.height,
+                          topInset: topSafeArea,
+                          bottomInset: bottomSafeArea)
     }
 }
 

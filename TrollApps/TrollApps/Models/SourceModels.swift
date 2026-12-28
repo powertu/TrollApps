@@ -498,10 +498,9 @@ struct QueueItem: Identifiable, Equatable, Hashable {
     /// Declared minimum OS version, evaluated only after the item enters the queue.
     var minOSVersion: String?
     var osSatisfied: Bool?
-    var progress: Double = 0
-    var downloadedBytes: Int64 = 0
-    var totalBytes: Int64 = 0
-    var speedBytesPerSecond: Double = 0
+    // NOTE: live download progress (fraction / bytes / speed) is intentionally
+    // not stored here. It lives in QueueProgressStore so progress ticks never
+    // mutate AppState or re-render the rest of the app.
     var retryCount: Int = 0
     var errorMessage: String?
     var phase: QueuePhase = .waiting

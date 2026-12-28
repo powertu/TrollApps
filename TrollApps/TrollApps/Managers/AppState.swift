@@ -80,8 +80,19 @@ final class AppState: ObservableObject {
 
     // MARK: - Runtime state
 
-    @Published var sources: [SourceEntry] = []
-    @Published var installedApps: [InstalledApp] = []
+    @Published var sources: [SourceEntry] = [] {
+        didSet {
+            cachedMergedApps = nil
+            cachedSortedMergedApps = nil
+            cachedUpdateCandidates = nil
+        }
+    }
+    @Published var installedApps: [InstalledApp] = [] {
+        didSet {
+            cachedSortedTrollStoreApps = nil
+            cachedUpdateCandidates = nil
+        }
+    }
     @Published var queue: [QueueItem] = []
     @Published var isRefreshing = false
     @Published var isProcessingQueue = false
@@ -89,14 +100,35 @@ final class AppState: ObservableObject {
     @Published var lastRefresh: Date?
     @Published var alert: AppAlert?
 
+    /// Download progress ticks are published here instead of on AppState, so a
+    /// smooth 5–7 Hz progress stream never invalidates the whole view tree.
+    let progressStore = QueueProgressStore()
+
     /// Background queue-only checks (minimum OS + .tipa preference) keyed by item ID.
     /// They start as soon as an item is optimistically added so the UI never waits on probes.
     private var upgradeTasks: [UUID: Task<Void, Never>] = [:]
     private var pendingQueueVersions: [UUID: (app: RepoApp, version: AppVersion)] = [:]
     private var isInitializing = true
 
+    // Derived-data caches: computed once per real change instead of on every
+    // SwiftUI body evaluation (previously recomputed dozens of times per tick).
+    private var cachedMergedApps: [RepoApp]?
+    private var cachedSortedMergedApps: [RepoApp]?
+    private var cachedUpdateCandidates: [UpdateCandidate]?
+    private var cachedSortedTrollStoreApps: [InstalledApp]?
+
+    /// Package resolution results waiting to be written into `queue` as one
+    /// batched AppState emission (keyed by queue item ID).
+    private struct ResolutionResult {
+        let primary: String?
+        let format: PackageFormat?
+        let fallback: String?
+    }
+    private var pendingResolutions: [UUID: ResolutionResult] = [:]
+    private var resolutionFlushScheduled = false
+
     var appVersion: String {
-        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "3.7.2"
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "3.8.0"
     }
 
     init() {
@@ -143,8 +175,9 @@ final class AppState: ObservableObject {
                                            version: base.version,
                                            isTrollStore: base.isTrollStore,
                                            icon: icon))
-                // Yield to the main run loop every 20 icons so scrolling stays smooth.
-                if index % 20 == 19 { await Task.yield() }
+                // Yield to the main run loop every few icons so scrolling and
+                // closing the queue panel stay smooth.
+                if index % 8 == 7 { await Task.yield() }
             }
             self.installedApps = result
         }
@@ -160,6 +193,24 @@ final class AppState: ObservableObject {
     /// same app (same Bundle ID, or normalized name as fallback) become one row.
     /// Versions and metadata from every source are merged so no history is lost.
     var mergedApps: [RepoApp] {
+        if let cached = cachedMergedApps { return cached }
+        let result = computeMergedApps()
+        cachedMergedApps = result
+        return result
+    }
+
+    /// Alphabetically sorted `mergedApps` for the Browse tab (cached so a
+    /// queue update never re-sorts the whole catalogue).
+    var sortedMergedApps: [RepoApp] {
+        if let cached = cachedSortedMergedApps { return cached }
+        let result = mergedApps.sorted {
+            $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
+        }
+        cachedSortedMergedApps = result
+        return result
+    }
+
+    private func computeMergedApps() -> [RepoApp] {
         var groups: [String: [RepoApp]] = [:]
         var order: [String] = []
         for entry in sources {
@@ -250,20 +301,13 @@ final class AppState: ObservableObject {
         queue.contains { $0.phase != .finished }
     }
 
-    var queueTotalSpeed: Double {
-        queue.reduce(0.0) { $0 + ($1.phase == .downloading ? $1.speedBytesPerSecond : 0) }
-    }
-
-    var queueOverallProgress: Double {
-        guard !queue.isEmpty else { return 0 }
-        let sum = queue.reduce(0.0) { total, item in
-            switch item.phase {
-            case .finished: return total + 1
-            case .downloading: return total + min(1, item.progress / 100)
-            default: return total
-            }
-        }
-        return sum / Double(queue.count)
+    /// TrollStore-managed installed apps sorted by name (cached per change).
+    var sortedTrollStoreApps: [InstalledApp] {
+        if let cached = cachedSortedTrollStoreApps { return cached }
+        let result = installedApps.filter { $0.isTrollStore }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        cachedSortedTrollStoreApps = result
+        return result
     }
 
     var updateCandidatesByBundleID: [String: UpdateCandidate] {
@@ -271,6 +315,13 @@ final class AppState: ObservableObject {
     }
 
     var updateCandidates: [UpdateCandidate] {
+        if let cached = cachedUpdateCandidates { return cached }
+        let result = computeUpdateCandidates()
+        cachedUpdateCandidates = result
+        return result
+    }
+
+    private func computeUpdateCandidates() -> [UpdateCandidate] {
         let installed = installedApps.filter { $0.isTrollStore }
         var byBundleID: [String: RepoApp] = [:]
         for entry in sources {
@@ -522,29 +573,95 @@ final class AppState: ObservableObject {
                          phase: .waiting)
     }
 
-    /// Runs queue-only checks for an item: minimum OS hint and .tipa-first
-    /// package resolution. A higher declared OS requirement is a warning only
-    /// and never blocks downloading or installing.
-    private func startQueueChecks(for itemID: UUID, app: RepoApp, version: AppVersion) {
-        upgradeTasks.removeValue(forKey: itemID)?.cancel()
+    /// Fills in queue-only metadata (minimum OS hint, resolving phase) before
+    /// the item is appended, so enqueueing N items costs one AppState emission
+    /// for the whole batch instead of N separate ones.
+    private func prepareQueueItem(_ item: QueueItem, app: RepoApp, version: AppVersion) -> QueueItem {
+        var prepared = item
         let rawOS = version.minOSVersion ?? app.minOSVersion
-        let satisfied = OSRequirement.isSatisfied(rawOS)
-        guard let idx = queue.firstIndex(where: { $0.id == itemID }) else { return }
-        queue[idx].minOSVersion = rawOS
-        queue[idx].osSatisfied = satisfied
-        queue[idx].errorMessage = nil
-        queue[idx].phase = .resolving
+        prepared.minOSVersion = rawOS
+        prepared.osSatisfied = OSRequirement.isSatisfied(rawOS)
+        prepared.errorMessage = nil
+        prepared.phase = .resolving
+        return prepared
+    }
+
+    /// Starts queue-only .tipa-first package resolution for an item already in
+    /// `.resolving`. Results are coalesced and written with one queue mutation.
+    private func launchResolution(for itemID: UUID, app: RepoApp, version: AppVersion) {
+        upgradeTasks.removeValue(forKey: itemID)?.cancel()
         upgradeTasks[itemID] = Task { [weak self] in
             guard let self = self else { return }
             let resolved = await SourceService.resolvePreferredURL(for: version, preferTIPA: self.preferTIPA)
             guard !Task.isCancelled else { return }
-            guard let idx = self.queue.firstIndex(where: { $0.id == itemID }) else { return }
+            guard self.queue.contains(where: { $0.id == itemID }) else { return }
             let primary = resolved?.0 ?? self.resolvedURL(for: version)
-            self.queue[idx].downloadURL = primary
-            self.queue[idx].format = resolved?.1 ?? self.resolvedFormat(for: version)
-            self.queue[idx].fallbackDownloadURL = SourceService.candidateURLs(for: version).ipa.first { $0 != primary }
-            if self.queue[idx].phase == .resolving { self.queue[idx].phase = .waiting }
+            let result = ResolutionResult(
+                primary: primary,
+                format: resolved?.1 ?? self.resolvedFormat(for: version),
+                fallback: SourceService.candidateURLs(for: version).ipa.first { $0 != primary }
+            )
+            self.enqueueResolution(result, for: itemID)
         }
+    }
+
+    private func enqueueResolution(_ result: ResolutionResult, for itemID: UUID) {
+        pendingResolutions[itemID] = result
+        guard !resolutionFlushScheduled else { return }
+        resolutionFlushScheduled = true
+        // Coalesce bursts of probe completions into one queue mutation.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { [weak self] in
+            guard let self = self else { return }
+            Task { @MainActor in
+                self.flushResolutions()
+            }
+        }
+    }
+
+    private func flushResolutions() {
+        resolutionFlushScheduled = false
+        guard !pendingResolutions.isEmpty else { return }
+        let results = pendingResolutions
+        pendingResolutions.removeAll()
+        var updatedQueue = queue
+        var changed = false
+        for idx in updatedQueue.indices {
+            guard let result = results[updatedQueue[idx].id] else { continue }
+            updatedQueue[idx].downloadURL = result.primary
+            updatedQueue[idx].format = result.format
+            updatedQueue[idx].fallbackDownloadURL = result.fallback
+            if updatedQueue[idx].phase == .resolving { updatedQueue[idx].phase = .waiting }
+            changed = true
+        }
+        if changed { queue = updatedQueue }
+    }
+
+    /// Re-runs queue-only checks for an item already in the queue: minimum OS
+    /// hint (never blocking) and .tipa-first package resolution.
+    private func startQueueChecks(for itemID: UUID, app: RepoApp, version: AppVersion) {
+        guard let idx = queue.firstIndex(where: { $0.id == itemID }) else { return }
+        let rawOS = version.minOSVersion ?? app.minOSVersion
+        let satisfied = OSRequirement.isSatisfied(rawOS)
+        var updated = queue[idx]
+        if updated.minOSVersion != rawOS || updated.osSatisfied != satisfied || updated.phase != .resolving {
+            updated.minOSVersion = rawOS
+            updated.osSatisfied = satisfied
+            updated.errorMessage = nil
+            updated.phase = .resolving
+            queue[idx] = updated
+        }
+        launchResolution(for: itemID, app: app, version: version)
+    }
+
+    /// Mutates one queue item with a single @Published emission.
+    @discardableResult
+    private func updateQueueItem(_ id: UUID, _ mutate: (inout QueueItem) -> Void) -> Bool {
+        guard let idx = queue.firstIndex(where: { $0.id == id }) else { return false }
+        var copy = queue[idx]
+        mutate(&copy)
+        guard copy != queue[idx] else { return true }
+        queue[idx] = copy
+        return true
     }
 
     func enqueue(app: RepoApp, version: AppVersion) async {
@@ -557,18 +674,19 @@ final class AppState: ObservableObject {
             alert = AppAlert(title: "已在队列中", message: "「\(app.name)」已在下载队列内。")
             return
         }
-        let item = makeQueueItem(name: app.name,
+        let base = makeQueueItem(name: app.name,
                                  iconURL: app.iconURL,
                                  bundleIdentifier: bundleID,
                                  version: version)
-        guard item.downloadURL != nil else {
+        guard base.downloadURL != nil else {
             alert = AppAlert(title: "无法安装", message: "该版本没有下载地址。")
             return
         }
+        let item = prepareQueueItem(base, app: app, version: version)
         queue.append(item)
         pendingQueueVersions[item.id] = (app, version)
         activeSheet = .queue
-        startQueueChecks(for: item.id, app: app, version: version)
+        launchResolution(for: item.id, app: app, version: version)
     }
 
     func removeQueueItem(_ id: UUID) {
@@ -585,6 +703,7 @@ final class AppState: ObservableObject {
         upgradeTasks.values.forEach { $0.cancel() }
         upgradeTasks.removeAll()
         pendingQueueVersions.removeAll()
+        progressStore.clear()
         withAnimation(.easeInOut(duration: 0.2)) { queue.removeAll() }
         InstalledAppsService.clearTemporaryFiles()
     }
@@ -600,14 +719,18 @@ final class AppState: ObservableObject {
     }
 
     /// Adds all outdated TrollStore apps in one @Published emission, opens the
-    /// queue immediately, upgrades .tipa in parallel, then starts processing.
+    /// queue panel immediately, upgrades .tipa in parallel, then starts
+    /// processing. Kept cheap on purpose: tapping "更新" must never stall the
+    /// main thread while the queue panel slides in.
     func enqueueBatchUpdates(bundleIDs: Set<String>? = nil) async {
         let candidates = updateCandidates.filter { bundleIDs?.contains($0.bundleIdentifier) ?? true }
         guard !candidates.isEmpty else { return }
         guard !isProcessingQueue else { return }
 
         let selfBundle = Bundle.main.bundleIdentifier
+        let alreadyQueued = Set(queue.compactMap { $0.bundleIdentifier })
         var newItems: [QueueItem] = []
+        var pending: [(item: QueueItem, app: RepoApp, version: AppVersion)] = []
         var skippedSelf = false
 
         for candidate in candidates {
@@ -615,13 +738,15 @@ final class AppState: ObservableObject {
                 skippedSelf = true
                 continue
             }
-            if hasQueuedItem(candidate.bundleIdentifier) { continue }
-            let item = makeQueueItem(name: candidate.displayName,
+            if alreadyQueued.contains(candidate.bundleIdentifier) { continue }
+            let base = makeQueueItem(name: candidate.displayName,
                                      iconURL: candidate.app.iconURL,
                                      bundleIdentifier: candidate.bundleIdentifier,
                                      version: candidate.version)
-            guard item.downloadURL != nil else { continue }
+            guard base.downloadURL != nil else { continue }
+            let item = prepareQueueItem(base, app: candidate.app, version: candidate.version)
             newItems.append(item)
+            pending.append((item, candidate.app, candidate.version))
         }
 
         guard !newItems.isEmpty else {
@@ -631,13 +756,14 @@ final class AppState: ObservableObject {
             return
         }
 
+        // One emission appends the whole batch; opening the panel is a second.
         queue.append(contentsOf: newItems)
+        for entry in pending {
+            pendingQueueVersions[entry.item.id] = (entry.app, entry.version)
+        }
         activeSheet = .queue
-        for item in newItems {
-            if let candidate = candidates.first(where: { $0.bundleIdentifier == item.bundleIdentifier }) {
-                pendingQueueVersions[item.id] = (candidate.app, candidate.version)
-                startQueueChecks(for: item.id, app: candidate.app, version: candidate.version)
-            }
+        for entry in pending {
+            launchResolution(for: entry.item.id, app: entry.app, version: entry.version)
         }
         if skippedSelf {
             alert = AppAlert(title: "已加入批量更新", message: "已跳过 TrollApps 自身，请在应用详情中单独更新。")
@@ -648,8 +774,11 @@ final class AppState: ObservableObject {
     func processQueue(onlyItemID: UUID? = nil) async {
         guard !isProcessingQueue, !queue.isEmpty else { return }
         isProcessingQueue = true
-        activeSheet = .queue
-        defer { isProcessingQueue = false }
+        if activeSheet != .queue { activeSheet = .queue }
+        defer {
+            progressStore.clear()
+            isProcessingQueue = false
+        }
 
         var index = 0
         var installedCount = 0
@@ -667,33 +796,33 @@ final class AppState: ObservableObject {
                 if let task = upgradeTasks.removeValue(forKey: item.id) {
                     await task.value
                 }
+                // Apply this item's probe result (and any other pending ones)
+                // before reading downloadURL / format below.
+                flushResolutions()
                 guard index < queue.count, queue[index].id == item.id else { continue queueLoop }
                 let current = queue[index]
                 guard current.downloadURL != nil else {
                     index += 1
                     continue
                 }
-                queue[index].phase = .downloading
-                queue[index].progress = 0
-                queue[index].downloadedBytes = 0
-                queue[index].totalBytes = 0
-                queue[index].speedBytesPerSecond = 0
-                queue[index].errorMessage = nil
+                // Progress ticks go to the dedicated store (never AppState), so
+                // they only refresh the downloading row, footer and mini bar.
+                progressStore.begin(id: current.id)
+                updateQueueItem(current.id) {
+                    $0.phase = .downloading
+                    $0.errorMessage = nil
+                }
                 let result = await DownloadService.download(item: current,
                                                             accelerate: accelerateDownloads) { [weak self] progress in
-                    Task { @MainActor in
-                        guard let self = self,
-                              let pos = self.queue.firstIndex(where: { $0.id == current.id }) else { return }
-                        self.queue[pos].progress = min(100, max(0, progress.fraction * 100))
-                        self.queue[pos].downloadedBytes = progress.downloaded
-                        self.queue[pos].totalBytes = progress.total
-                        self.queue[pos].speedBytesPerSecond = progress.speed
+                    let itemID = current.id
+                    Task { @MainActor [weak self] in
+                        self?.progressStore.update(id: itemID, progress)
                     }
                 }
-                queue[index].speedBytesPerSecond = 0
+                progressStore.finish(id: current.id)
                 switch result {
                 case .success(let fileURL):
-                    queue[index].phase = .installing
+                    updateQueueItem(current.id) { $0.phase = .installing }
                     let installResult = await Task.detached(priority: .userInitiated) {
                         TrollStoreService.installPackage(at: fileURL)
                     }.value
@@ -710,20 +839,22 @@ final class AppState: ObservableObject {
                         // Keep the resolved package format (TIPA/IPA) from the source,
                         // even though the staged file is always named .ipa.
                     case .failure(let message):
-                        guard let pos = queue.firstIndex(where: { $0.id == item.id }) else { break }
-                        queue[pos].phase = .failed
-                        queue[pos].errorMessage = message.localizedDescription
+                        updateQueueItem(current.id) {
+                            $0.phase = .failed
+                            $0.errorMessage = message.localizedDescription
+                        }
                         try? FileManager.default.removeItem(at: fileURL)
                     }
                 case .failure(let message):
-                    guard let pos = queue.firstIndex(where: { $0.id == item.id }) else { break }
-                    queue[pos].phase = .failed
-                    queue[pos].errorMessage = message.localizedDescription
+                    updateQueueItem(current.id) {
+                        $0.phase = .failed
+                        $0.errorMessage = message.localizedDescription
+                    }
                 }
 
             case .uninstall:
                 if let bundleID = item.bundleIdentifier {
-                    queue[index].phase = .installing
+                    updateQueueItem(item.id) { $0.phase = .installing }
                     let result = await Task.detached(priority: .userInitiated) {
                         TrollStoreService.uninstallApp(bundleIdentifier: bundleID)
                     }.value
@@ -737,9 +868,10 @@ final class AppState: ObservableObject {
                         upgradeTasks.removeValue(forKey: item.id)?.cancel()
                         removedCurrent = true
                     case .failure(let message):
-                        guard let pos = queue.firstIndex(where: { $0.id == item.id }) else { break }
-                        queue[pos].phase = .failed
-                        queue[pos].errorMessage = message.localizedDescription
+                        updateQueueItem(item.id) {
+                            $0.phase = .failed
+                            $0.errorMessage = message.localizedDescription
+                        }
                     }
                 }
 
@@ -758,7 +890,6 @@ final class AppState: ObservableObject {
             upgradeTasks.removeAll()
             pendingQueueVersions.removeAll()
         }
-        for i in queue.indices { queue[i].speedBytesPerSecond = 0 }
         loadInstalledApps()
         let failed = queue.filter { $0.phase == .failed }.count
         if failed > 0 {
@@ -788,13 +919,12 @@ final class AppState: ObservableObject {
 
     private func resetFailedItem(at index: Int) {
         let id = queue[index].id
-        queue[index].phase = .waiting
-        queue[index].progress = 0
-        queue[index].downloadedBytes = 0
-        queue[index].totalBytes = 0
-        queue[index].speedBytesPerSecond = 0
-        queue[index].errorMessage = nil
-        queue[index].retryCount += 1
+        updateQueueItem(id) {
+            $0.phase = .waiting
+            $0.errorMessage = nil
+            $0.retryCount += 1
+        }
+        progressStore.clear()
         if let pair = pendingVersion(for: queue[index]) {
             pendingQueueVersions[id] = pair
             startQueueChecks(for: id, app: pair.app, version: pair.version)
