@@ -11,8 +11,12 @@ struct WhatsNewView: View {
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
+                    section("3.5.1 底部导航栏点击修复") {
+                        Label("移除根视图的全局点击手势，避免与 iOS 16 原生 UITabBar 争抢触摸事件导致底部 tab 点击无反应", systemImage: "rectangle.bottomthird.inset.filled")
+                        Label("键盘收起继续由各页面「收起键盘 / 完成」按钮、滚动下拉、提交与切换 tab 触发", systemImage: "keyboard.chevron.compact.down")
+                    }
                     section("3.5.0 键盘收起与软件源刷新修复") {
-                        Label("修复软件内键盘无法收起：新增显式「收起键盘」按钮，点击空白、滚动、提交、切换 tab 或关闭弹窗均自动收起", systemImage: "keyboard.chevron.compact.down")
+                        Label("修复软件内键盘无法收起：新增显式「收起键盘 / 完成」按钮，滚动、提交、切换 tab 或关闭弹窗均自动收起", systemImage: "keyboard.chevron.compact.down")
                         Label("软件源不做有效性检测，不再隐藏或隔离加载失败的源；全部订阅源始终显示，可随时重试或删除", systemImage: "shippingbox")
                         Label("修复默认软件源无法刷新：解决 ETag 304 与本地快照缺失造成的死循环，放宽 Accept 头并将超时提高至 25 秒", systemImage: "arrow.clockwise")
                         Label("容错解码源 JSON，兼容可选字段类型差异；刷新失败时回退上次成功快照", systemImage: "checkmark.shield")

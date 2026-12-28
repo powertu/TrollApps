@@ -32,11 +32,16 @@ struct RootView: View {
                   message: Text(alert.message),
                   dismissButton: .default(Text("确定")))
         }
-        // Tapping anywhere that does not handle the tap collapses the keyboard.
-        // simultaneousGesture avoids intercepting buttons or list row taps.
-        .simultaneousGesture(TapGesture().onEnded { _ in KeyboardDismiss.hide() })
-        .onChange(of: selectedTab) { _ in KeyboardDismiss.hide() }
-        .onChange(of: state.activeSheet) { _ in KeyboardDismiss.hide() }
+        // Keyboard dismissal is handled by explicit controls inside each input
+        // view plus these state transitions. Never attach a TapGesture to the
+        // root view: on iOS 16 it installs a container-level gesture recognizer
+        // that swallows native UITabBar button taps.
+        .onChange(of: selectedTab) { _ in
+            DispatchQueue.main.async { KeyboardDismiss.hide() }
+        }
+        .onChange(of: state.activeSheet) { _ in
+            DispatchQueue.main.async { KeyboardDismiss.hide() }
+        }
         .task {
             await state.refresh()
         }
