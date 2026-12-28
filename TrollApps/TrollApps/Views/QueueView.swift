@@ -61,7 +61,6 @@ struct QueueView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("关闭") { state.activeSheet = nil }
-                        .disabled(state.isProcessingQueue)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     HStack(spacing: 14) {
@@ -173,6 +172,13 @@ struct QueueView: View {
                     OSBadge(label: OSRequirement.label(for: item.minOSVersion),
                             satisfied: item.osSatisfied ?? true)
                 }
+                if item.osSatisfied == false {
+                    let required = OSRequirement.label(for: item.minOSVersion) ?? (item.minOSVersion ?? "")
+                    Text("提示：应用声明需要 \(required)，当前系统为 iOS \(UIDevice.current.systemVersion)，仍将尝试安装")
+                        .font(.caption2)
+                        .foregroundStyle(.orange)
+                        .lineLimit(2)
+                }
                 phaseView(item)
             }
 
@@ -203,7 +209,7 @@ struct QueueView: View {
             HStack(spacing: 6) {
                 ProgressView()
                     .controlSize(.small)
-                Text("正在检测 TIPA 与系统版本…")
+                Text("正在检测 TIPA…")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -265,7 +271,7 @@ struct QueueView: View {
                         .foregroundStyle(.orange)
                         .lineLimit(2)
                 }
-                if item.osSatisfied != false && item.downloadURL != nil {
+                if item.downloadURL != nil {
                     Button {
                         state.retryQueueItem(item.id)
                     } label: {
@@ -282,7 +288,7 @@ struct QueueView: View {
     }
 }
 
-private enum DownloadFormat {
+enum DownloadFormat {
     static func speed(_ bytesPerSecond: Double) -> String {
         guard bytesPerSecond > 0 else { return "--" }
         if bytesPerSecond >= 1_000_000 {

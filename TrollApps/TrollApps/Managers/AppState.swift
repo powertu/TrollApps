@@ -156,6 +156,116 @@ final class AppState: ObservableObject {
         sources.flatMap { $0.repo.apps }
     }
 
+    /// Deduplicated catalogue for the Browse tab: multiple sources listing the
+    /// same app (same Bundle ID, or normalized name as fallback) become one row.
+    /// Versions and metadata from every source are merged so no history is lost.
+    var mergedApps: [RepoApp] {
+        var groups: [String: [RepoApp]] = [:]
+        var order: [String] = []
+        for entry in sources {
+            for app in entry.repo.apps {
+                let key = Self.mergeKey(for: app)
+                if groups[key] == nil { order.append(key) }
+                groups[key, default: []].append(app)
+            }
+        }
+        return order.compactMap { key -> RepoApp? in
+            guard let list = groups[key], let best = Self.bestApp(in: list) else { return nil }
+            var merged = best
+            merged.stableID = "merged:\(key)"
+            var versions: [AppVersion] = []
+            var seen = Set<String>()
+            for candidate in list {
+                for version in candidate.availableVersions {
+                    let versionKey = "\(version.displayVersion)|\(version.preferredDownloadURL ?? version.downloadURL)"
+                    if seen.insert(versionKey).inserted { versions.append(version) }
+                }
+            }
+            versions.sort { VersionCompare.compare($0.version, $1.version) > 0 }
+            merged.versions = versions
+            // Top-level URLs are cleared because their synthesized version has
+            // already been merged into `versions`; keeping them would duplicate it.
+            merged.downloadURL = nil
+            merged.tipaURL = nil
+            merged.tipaDownloadURL = nil
+            merged.downloadURLTipa = nil
+            merged.tipa = nil
+            for candidate in list {
+                if merged.iconURL.isEmpty, !candidate.iconURL.isEmpty { merged.iconURL = candidate.iconURL }
+                if (merged.developerName?.isEmpty ?? true), let dev = candidate.developerName, !dev.isEmpty {
+                    merged.developerName = dev
+                }
+                if merged.screenshotURLs.isEmpty, !candidate.screenshotURLs.isEmpty {
+                    merged.screenshotURLs = candidate.screenshotURLs
+                }
+                if (merged.localizedDescription?.isEmpty ?? true), let desc = candidate.localizedDescription, !desc.isEmpty {
+                    merged.localizedDescription = desc
+                }
+                if (merged.subtitle?.isEmpty ?? true), let sub = candidate.subtitle, !sub.isEmpty {
+                    merged.subtitle = sub
+                }
+                if merged.minOSVersion == nil, let os = candidate.minOSVersion { merged.minOSVersion = os }
+            }
+            if let newest = versions.first {
+                merged.version = newest.displayVersion
+                merged.versionDate = newest.date ?? merged.versionDate
+            }
+            return merged
+        }
+    }
+
+    private static func mergeKey(for app: RepoApp) -> String {
+        if let bundleID = app.bundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !bundleID.isEmpty {
+            return "bundle:\(bundleID.lowercased())"
+        }
+        let name = app.name.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let dev = (app.developerName ?? "").folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return "name:\(name)|\(dev)"
+    }
+
+    private static func bestApp(in list: [RepoApp]) -> RepoApp? {
+        list.max { lhs, rhs in
+            let lv = lhs.latestVersion?.version ?? lhs.version ?? ""
+            let rv = rhs.latestVersion?.version ?? rhs.version ?? ""
+            let cmp = VersionCompare.compare(lv, rv)
+            if cmp != 0 { return cmp < 0 }
+            return appRichness(lhs) < appRichness(rhs)
+        }
+    }
+
+    private static func appRichness(_ app: RepoApp) -> Int {
+        var score = min(app.availableVersions.count, 6)
+        if !app.iconURL.isEmpty { score += 4 }
+        if !app.screenshotURLs.isEmpty { score += 2 }
+        if !(app.localizedDescription?.isEmpty ?? true) { score += 2 }
+        if !(app.developerName?.isEmpty ?? true) { score += 1 }
+        return score
+    }
+
+    /// True while the queue still holds tasks worth surfacing in the mini bar.
+    var hasActiveQueueTasks: Bool {
+        queue.contains { $0.phase != .finished }
+    }
+
+    var queueTotalSpeed: Double {
+        queue.reduce(0.0) { $0 + ($1.phase == .downloading ? $1.speedBytesPerSecond : 0) }
+    }
+
+    var queueOverallProgress: Double {
+        guard !queue.isEmpty else { return 0 }
+        let sum = queue.reduce(0.0) { total, item in
+            switch item.phase {
+            case .finished: return total + 1
+            case .downloading: return total + min(1, item.progress / 100)
+            default: return total
+            }
+        }
+        return sum / Double(queue.count)
+    }
+
     var updateCandidatesByBundleID: [String: UpdateCandidate] {
         Dictionary(updateCandidates.map { ($0.bundleIdentifier, $0) }, uniquingKeysWith: { first, _ in first })
     }
@@ -432,8 +542,9 @@ final class AppState: ObservableObject {
                          phase: .waiting)
     }
 
-    /// Runs both queue-only checks for an item: minimum OS compatibility and
-    /// .tipa-first package resolution. Never called before the item is in the queue.
+    /// Runs queue-only checks for an item: minimum OS hint and .tipa-first
+    /// package resolution. A higher declared OS requirement is a warning only
+    /// and never blocks downloading or installing.
     private func startQueueChecks(for itemID: UUID, app: RepoApp, version: AppVersion) {
         upgradeTasks.removeValue(forKey: itemID)?.cancel()
         let rawOS = version.minOSVersion ?? app.minOSVersion
@@ -441,13 +552,7 @@ final class AppState: ObservableObject {
         guard let idx = queue.firstIndex(where: { $0.id == itemID }) else { return }
         queue[idx].minOSVersion = rawOS
         queue[idx].osSatisfied = satisfied
-        if !satisfied {
-            queue[idx].format = nil
-            queue[idx].phase = .failed
-            let required = OSRequirement.label(for: rawOS) ?? (rawOS ?? "")
-            queue[idx].errorMessage = "系统版本不兼容：需要 \(required)，当前为 iOS \(UIDevice.current.systemVersion)"
-            return
-        }
+        queue[idx].errorMessage = nil
         queue[idx].phase = .resolving
         upgradeTasks[itemID] = Task { [weak self] in
             guard let self = self else { return }
@@ -567,17 +672,14 @@ final class AppState: ObservableObject {
         defer { isProcessingQueue = false }
 
         var index = 0
-        while index < queue.count {
+        var installedCount = 0
+        queueLoop: while index < queue.count {
             let item = queue[index]
             if let onlyItemID = onlyItemID, item.id != onlyItemID {
                 index += 1
                 continue
             }
-            // Incompatible OS versions were rejected during queue-only detection.
-            if item.osSatisfied == false {
-                index += 1
-                continue
-            }
+            var removedCurrent = false
             switch item.action {
             case .download, .install:
                 // All queue-only checks run concurrently; awaiting one item's task
@@ -585,9 +687,9 @@ final class AppState: ObservableObject {
                 if let task = upgradeTasks.removeValue(forKey: item.id) {
                     await task.value
                 }
-                guard index < queue.count else { break }
+                guard index < queue.count, queue[index].id == item.id else { continue queueLoop }
                 let current = queue[index]
-                if current.osSatisfied == false || current.downloadURL == nil {
+                guard current.downloadURL != nil else {
                     index += 1
                     continue
                 }
@@ -617,21 +719,26 @@ final class AppState: ObservableObject {
                     }.value
                     switch installResult {
                     case .success:
+                        installedCount += 1
+                        // Successfully installed apps leave the queue immediately.
                         withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
-                            queue[index].action = .finished
-                            queue[index].phase = .finished
-                            queue[index].progress = 100
+                            queue.removeAll { $0.id == item.id }
                         }
+                        pendingQueueVersions.removeValue(forKey: item.id)
+                        upgradeTasks.removeValue(forKey: item.id)?.cancel()
+                        removedCurrent = true
                         // Keep the resolved package format (TIPA/IPA) from the source,
                         // even though the staged file is always named .ipa.
                     case .failure(let message):
-                        queue[index].phase = .failed
-                        queue[index].errorMessage = message.localizedDescription
+                        guard let pos = queue.firstIndex(where: { $0.id == item.id }) else { break }
+                        queue[pos].phase = .failed
+                        queue[pos].errorMessage = message.localizedDescription
                         try? FileManager.default.removeItem(at: fileURL)
                     }
                 case .failure(let message):
-                    queue[index].phase = .failed
-                    queue[index].errorMessage = message.localizedDescription
+                    guard let pos = queue.firstIndex(where: { $0.id == item.id }) else { break }
+                    queue[pos].phase = .failed
+                    queue[pos].errorMessage = message.localizedDescription
                 }
 
             case .uninstall:
@@ -642,19 +749,24 @@ final class AppState: ObservableObject {
                     }.value
                     switch result {
                     case .success:
+                        installedCount += 1
                         withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
-                            queue[index].action = .finished
-                            queue[index].phase = .finished
+                            queue.removeAll { $0.id == item.id }
                         }
+                        pendingQueueVersions.removeValue(forKey: item.id)
+                        upgradeTasks.removeValue(forKey: item.id)?.cancel()
+                        removedCurrent = true
                     case .failure(let message):
-                        queue[index].phase = .failed
-                        queue[index].errorMessage = message.localizedDescription
+                        guard let pos = queue.firstIndex(where: { $0.id == item.id }) else { break }
+                        queue[pos].phase = .failed
+                        queue[pos].errorMessage = message.localizedDescription
                     }
                 }
 
             case .finished:
                 break
             }
+            if removedCurrent { continue }
             index += 1
         }
 
@@ -671,6 +783,8 @@ final class AppState: ObservableObject {
         let failed = queue.filter { $0.phase == .failed }.count
         if failed > 0 {
             alert = AppAlert(title: "队列执行完毕", message: "有 \(failed) 项失败，可在队列中点击「重试」。")
+        } else if installedCount > 0 {
+            alert = AppAlert(title: "安装完成", message: "已成功完成 \(installedCount) 项，并已从队列中移除。")
         }
     }
 
@@ -710,12 +824,8 @@ final class AppState: ObservableObject {
     func retryQueueItem(_ id: UUID) {
         guard !isProcessingQueue else { return }
         guard let index = queue.firstIndex(where: { $0.id == id }),
-              queue[index].phase == .failed else { return }
-        if queue[index].osSatisfied == false {
-            alert = AppAlert(title: "无法重试",
-                             message: "该应用要求更高的系统版本，当前设备不满足最低系统版本要求。")
-            return
-        }
+              queue[index].phase == .failed,
+              queue[index].downloadURL != nil else { return }
         resetFailedItem(at: index)
         Task { await processQueue(onlyItemID: id) }
     }
@@ -723,7 +833,7 @@ final class AppState: ObservableObject {
     func retryFailedQueueItems() {
         guard !isProcessingQueue else { return }
         let retryable = queue.indices.filter {
-            queue[$0].phase == .failed && queue[$0].osSatisfied != false
+            queue[$0].phase == .failed && queue[$0].downloadURL != nil
         }
         guard !retryable.isEmpty else { return }
         for index in retryable { resetFailedItem(at: index) }
@@ -731,7 +841,7 @@ final class AppState: ObservableObject {
     }
 
     var retryableFailedCount: Int {
-        queue.filter { $0.phase == .failed && $0.osSatisfied != false }.count
+        queue.filter { $0.phase == .failed && $0.downloadURL != nil }.count
     }
 
     func uninstall(app: InstalledApp) async {

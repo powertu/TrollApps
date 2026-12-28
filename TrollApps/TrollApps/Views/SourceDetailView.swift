@@ -17,25 +17,23 @@ struct SourceDetailView: View {
         let sorted = entry.repo.apps.sorted {
             $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
         }
-        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return sorted }
-        return sorted.filter {
-            $0.name.lowercased().contains(query) ||
-            ($0.bundleIdentifier?.lowercased().contains(query) ?? false)
-        }
+        return FuzzySearch.rankApps(sorted, query: query)
     }
 
     var body: some View {
-        ScrollView {
+        let results = apps
+        return ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
                 headerCard
                 searchBar
                 LazyVStack(spacing: 10) {
-                    ForEach(apps) { app in
+                    ForEach(results) { app in
                         AppRow(app: app)
                     }
                 }
-                if apps.isEmpty {
+                if results.isEmpty {
                     Text("没有匹配的应用")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -130,7 +128,7 @@ struct SourceDetailView: View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
-            TextField("搜索应用名称或 Bundle ID", text: $searchText)
+            TextField("模糊搜索应用名称或 Bundle ID", text: $searchText)
                 .textFieldStyle(.plain)
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)

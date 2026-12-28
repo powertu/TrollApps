@@ -11,6 +11,13 @@ struct WhatsNewView: View {
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
+                    section("3.7.0 应用合并、模糊搜索与队列小横条") {
+                        Label("浏览页按 Bundle ID 合并多个软件源收录的同一应用，汇总全部历史版本与图标、截图、描述等元数据", systemImage: "square.stack.3d.down.right")
+                        Label("模糊搜索：支持空格分词、缩写子序列、拼写容错与中文关键词，并按相关度排序", systemImage: "magnifyingglass")
+                        Label("最低系统版本仅作橙色提示，不再阻断下载与安装，也不影响失败重试", systemImage: "iphone.badge.play")
+                        Label("安装或卸载成功的任务自动从下载队列移除", systemImage: "checkmark.circle")
+                        Label("队列弹窗下滑收起后会在 Tab 栏上方保留小横条，点击或上滑即可重新呼出队列", systemImage: "rectangle.bottomthird.inset.filled")
+                    }
                     section("3.6.0 下载速度、加速与失败重试") {
                         Label("下载队列实时显示下载速度（MB/s / KB/s）、已下载大小与总大小，底部栏显示整体速度", systemImage: "gauge.with.dots.needle.67percent")
                         Label("多线程加速下载：对支持 Range 的 6 MB 以上安装包启用 4 路并行下载并自动合并，不支持时自动回退单流", systemImage: "bolt.fill")

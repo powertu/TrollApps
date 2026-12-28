@@ -14,26 +14,43 @@ struct BrowseView: View {
     @FocusState private var isSearchFocused: Bool
 
     private var filteredApps: [RepoApp] {
-        let apps = state.allApps
-        let sorted = apps.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !query.isEmpty else { return sorted }
-        return sorted.filter {
-            $0.name.lowercased().contains(query) ||
-            ($0.bundleIdentifier?.lowercased().contains(query) ?? false) ||
-            ($0.developerName?.lowercased().contains(query) ?? false)
+        // Apps duplicated across sources are merged by Bundle ID; fuzzy ranking
+        // supports multi-token, abbreviation, typo and CJK substring queries.
+        let sorted = state.mergedApps.sorted {
+            $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
         }
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return sorted }
+        return FuzzySearch.rankApps(sorted, query: query)
     }
 
     var body: some View {
-        NavigationStack {
+        let results = filteredApps
+        let isSearching = !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return NavigationStack {
             VStack(spacing: 0) {
                 searchBar
                 Divider()
                 ScrollView {
                     LazyVStack(spacing: 10) {
-                        ForEach(filteredApps) { app in
+                        if isSearching {
+                            HStack {
+                                Text("找到 \(results.count) 个应用")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                            }
+                            .padding(.horizontal, 2)
+                        }
+                        ForEach(results) { app in
                             AppRow(app: app, showScreenshots: showScreenshots)
+                        }
+                        if results.isEmpty {
+                            Text("没有匹配的应用，试试更短的关键词")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 32)
                         }
                     }
                     .padding(12)
@@ -72,7 +89,7 @@ struct BrowseView: View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
-            TextField("搜索应用名称、Bundle ID 或开发者", text: $searchText)
+            TextField("模糊搜索应用名称、Bundle ID 或开发者", text: $searchText)
                 .textFieldStyle(.plain)
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)

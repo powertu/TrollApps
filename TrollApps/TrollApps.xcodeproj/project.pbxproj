@@ -9,6 +9,7 @@
 		27638E3013D75ADEBBE65280 /* AppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 765C451E4C406B64FDEC3E37 /* AppState.swift */; };
 		DA4F73F6A1DD01B4193035C9 /* SourceModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64D1E9B55FBD2EE4B71840B9 /* SourceModels.swift */; };
 		E036B4499EEC74C99EC1910C /* DownloadService.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA14FE8FCE049C7004D278BA /* DownloadService.swift */; };
+		1875F8063CFD830189B8C557 /* FuzzySearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7CCC05ACD1EA269CAABA18F /* FuzzySearch.swift */; };
 		CD6232214B38683D5E35232F /* InstalledAppsService.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF29B4094E539619228213EC /* InstalledAppsService.swift */; };
 		4D2D4F5F1D2F78E6D687847C /* SourceService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62693886BE39072F9EEB54B9 /* SourceService.swift */; };
 		342AC775E33DA52E58FED332 /* TrollStoreService.swift in Sources */ = {isa = PBXBuildFile; fileRef = E05D38E736EFD9F2B54F8E2E /* TrollStoreService.swift */; };
@@ -36,6 +37,7 @@
 		765C451E4C406B64FDEC3E37 /* AppState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppState.swift"; sourceTree = "<group>"; };
 		64D1E9B55FBD2EE4B71840B9 /* SourceModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SourceModels.swift"; sourceTree = "<group>"; };
 		DA14FE8FCE049C7004D278BA /* DownloadService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "DownloadService.swift"; sourceTree = "<group>"; };
+		D7CCC05ACD1EA269CAABA18F /* FuzzySearch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "FuzzySearch.swift"; sourceTree = "<group>"; };
 		AF29B4094E539619228213EC /* InstalledAppsService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "InstalledAppsService.swift"; sourceTree = "<group>"; };
 		62693886BE39072F9EEB54B9 /* SourceService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SourceService.swift"; sourceTree = "<group>"; };
 		E05D38E736EFD9F2B54F8E2E /* TrollStoreService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TrollStoreService.swift"; sourceTree = "<group>"; };
@@ -117,6 +119,7 @@
 			isa = PBXGroup;
 			children = (
 				DA14FE8FCE049C7004D278BA /* DownloadService.swift */,
+				D7CCC05ACD1EA269CAABA18F /* FuzzySearch.swift */,
 				AF29B4094E539619228213EC /* InstalledAppsService.swift */,
 				62693886BE39072F9EEB54B9 /* SourceService.swift */,
 				E05D38E736EFD9F2B54F8E2E /* TrollStoreService.swift */,
@@ -222,6 +225,7 @@
 				27638E3013D75ADEBBE65280 /* AppState.swift in Sources */,
 				DA4F73F6A1DD01B4193035C9 /* SourceModels.swift in Sources */,
 				E036B4499EEC74C99EC1910C /* DownloadService.swift in Sources */,
+				1875F8063CFD830189B8C557 /* FuzzySearch.swift in Sources */,
 				CD6232214B38683D5E35232F /* InstalledAppsService.swift in Sources */,
 				4D2D4F5F1D2F78E6D687847C /* SourceService.swift in Sources */,
 				342AC775E33DA52E58FED332 /* TrollStoreService.swift in Sources */,
