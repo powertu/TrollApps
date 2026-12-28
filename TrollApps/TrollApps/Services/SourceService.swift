@@ -646,10 +646,11 @@ enum SourceService {
     /// Decodes AltStore / SideStore / LCSign-compatible JSON (object or bare app array).
     private static func decodeRepo(_ data: Data, normalized: String) throws -> Repo {
         var repo: Repo
-        let trimmed = data.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.first == UInt8(ascii: "[") {
+        let firstMeaningful = data.first { !($0 == 0x20 || $0 == 0x09 || $0 == 0x0A || $0 == 0x0D) }
+        if firstMeaningful == UInt8(ascii: "[") {
             let apps = try JSONDecoder().decode([RepoApp].self, from: data)
-            repo = Repo(name: normalized.lastPathComponent, apps: apps)
+            let fallbackName = (normalized as NSString).lastPathComponent
+            repo = Repo(name: fallbackName.isEmpty ? normalized : fallbackName, apps: apps)
         } else {
             repo = try JSONDecoder().decode(Repo.self, from: data)
         }

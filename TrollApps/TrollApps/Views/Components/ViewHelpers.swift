@@ -16,6 +16,13 @@ extension Color {
     /// LCSign-inspired celadon accent ("碧潭一色，简洁如纸").
     static let celadon = Color(.sRGB, red: 0.24, green: 0.60, blue: 0.55)
     static let celadonTint = Color.celadon.opacity(0.12)
+}
+
+/// Allows `.foregroundStyle(.celadon)`, `.tint(.celadon)` and similar ShapeStyle
+/// contexts to use the shared celadon accent without spelling out `Color.celadon`.
+extension ShapeStyle where Self == Color {
+    static var celadon: Color { Color.celadon }
+}
 
     init?(hex: String) {
         var sanitized = hex.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -50,6 +57,28 @@ extension View {
 }
 
 struct SettingsRoute: Hashable {}
+
+/// iOS 16 compatible empty-state placeholder (ContentUnavailableView is iOS 17+).
+struct ContentUnavailableCompatView: View {
+    let title: String
+    let message: String
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "tray")
+                .font(.system(size: 40))
+                .foregroundStyle(Color.celadon)
+            Text(title)
+                .font(.headline)
+            Text(message)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        }
+        .padding(40)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
 
 /// Minimum OS version badge; turns orange when the running iOS is too old.
 struct OSBadge: View {

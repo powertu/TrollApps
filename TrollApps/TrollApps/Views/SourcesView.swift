@@ -341,7 +341,7 @@ struct SourcesView: View {
             .padding(.horizontal, 4)
 
             LazyVStack(spacing: 10) {
-                ForEach(state.brokenSources) { broken in
+                ForEach(state.brokenSources, id: \.id) { broken in
                     HStack(spacing: 10) {
                         if isEditing {
                             Button {
