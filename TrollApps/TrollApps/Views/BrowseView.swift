@@ -11,7 +11,7 @@ struct BrowseView: View {
     @EnvironmentObject var state: AppState
     @State private var searchText = ""
     @State private var showScreenshots = false
-    @FocusState private var isSearchFocused = false
+    @FocusState private var isSearchFocused: Bool
 
     private var filteredApps: [RepoApp] {
         let apps = state.allApps

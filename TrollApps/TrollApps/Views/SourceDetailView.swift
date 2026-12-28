@@ -11,7 +11,7 @@ struct SourceDetailView: View {
     @EnvironmentObject var state: AppState
     let entry: SourceEntry
     @State private var searchText = ""
-    @FocusState private var isSearchFocused = false
+    @FocusState private var isSearchFocused: Bool
 
     private var apps: [RepoApp] {
         let sorted = entry.repo.apps.sorted {

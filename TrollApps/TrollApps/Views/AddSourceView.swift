@@ -13,7 +13,7 @@ struct AddSourceView: View {
     @State private var urlText = ""
     @State private var isAdding = false
     @State private var lastResult: ImportResult?
-    @FocusState private var isTextFocused = false
+    @FocusState private var isTextFocused: Bool
 
     private struct ImportResult {
         let added: Int

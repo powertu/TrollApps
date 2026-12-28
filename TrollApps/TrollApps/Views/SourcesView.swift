@@ -14,7 +14,7 @@ struct SourcesView: View {
     @State private var selection = Set<String>()
     @State private var isEditing = false
     @State private var quickInput = ""
-    @FocusState private var isInputFocused = false
+    @FocusState private var isInputFocused: Bool
 
     private var sortedSources: [SourceEntry] {
         state.sources.sorted {
