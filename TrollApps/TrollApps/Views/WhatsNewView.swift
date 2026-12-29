@@ -11,6 +11,12 @@ struct WhatsNewView: View {
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
+                    section("3.10.0 并发下载与进度条修复") {
+                        Label("修复下载进度条中途左右横跳：分段下载改用文件总大小计算进度，不再累加各分段陆续上报的大小；进度按任务单调递增，Range 回退单流或回调乱序都不会让进度倒退", systemImage: "chart.line.uptrend.xyaxis")
+                        Label("底部整体进度在下载完成、等待安装期间保持完成状态，不再突然回落；多个下载任务的进度与速度各自独立显示", systemImage: "arrow.up.arrow.down")
+                        Label("安装队列最多 3 个下载任务并发下载，下载槽位完成后立即释放给下一项；安装与卸载仍串行执行，避免 TrollStore 安装冲突", systemImage: "square.stack.3d.down.right")
+                        Label("队列底部栏与小横条汇总显示并发下载数量与合计速度", systemImage: "gauge.with.dots.needle.67percent")
+                    }
                     section("3.9.0 小版本更新识别、TIPA 仓库记录与自动收起") {
                         Label("修复订阅源只识别大版本更新：更新检测改为取全部版本中语义版本号最大的一个，不再依赖软件源版本数组顺序或过期的顶层 version 字段（如 1.0 → 1.0.2 的小版本更新现在可正常识别）", systemImage: "arrow.triangle.2.circlepath")
                         Label("版本比较兼容 v 前缀与数字分段，1.0.10 正确大于 1.0.9", systemImage: "checkmark.circle")

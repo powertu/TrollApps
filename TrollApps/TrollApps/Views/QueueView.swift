@@ -273,11 +273,9 @@ private struct QueueFooterBar: View {
         state.queue.firstIndex { $0.phase == .downloading || $0.phase == .installing }
     }
 
+    /// Combined speed of all concurrent downloads.
     private var activeSpeed: Double {
-        guard let active = store.active,
-              let item = state.queue.first(where: { $0.id == active.id }),
-              item.phase == .downloading else { return 0 }
-        return active.speed
+        store.totalSpeed
     }
 
     private var overallProgress: Double {
@@ -285,17 +283,17 @@ private struct QueueFooterBar: View {
         var sum = 0.0
         for item in state.queue {
             switch item.phase {
-            case .finished:
+            case .finished, .installing:
+                // A finished download still waiting for its install slot counts
+                // as 1 so the bar never dips when a download completes.
                 sum += 1
             case .downloading:
-                if let active = store.active, active.id == item.id {
-                    sum += active.fraction
-                }
+                sum += store.progress(for: item.id)?.fraction ?? 0
             default:
                 break
             }
         }
-        return sum / Double(state.queue.count)
+        return min(1, sum / Double(state.queue.count))
     }
 
     var body: some View {
@@ -303,7 +301,12 @@ private struct QueueFooterBar: View {
             if state.isProcessingQueue {
                 VStack(spacing: 6) {
                     HStack {
-                        if let idx = activeIndex, idx < state.queue.count {
+                        if store.activeCount > 1 {
+                            Text("正在并发下载 \(store.activeCount) 个任务")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                        } else if let idx = activeIndex, idx < state.queue.count {
                             Text("正在安装 \(idx + 1)/\(state.queue.count) · \(state.queue[idx].name)")
                                 .font(.caption.weight(.medium))
                                 .foregroundStyle(.primary)
@@ -497,8 +500,7 @@ private struct QueueDownloadProgressView: View {
     let itemID: UUID
 
     var body: some View {
-        let current = store.active
-        let active: QueueProgressStore.Active? = (current?.id == itemID) ? current : nil
+        let active = store.progress(for: itemID)
         let fraction = active?.fraction ?? 0
         let speed = active?.speed ?? 0
         let downloaded = active?.downloaded ?? 0

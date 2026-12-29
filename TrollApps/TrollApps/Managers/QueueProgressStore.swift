@@ -5,8 +5,13 @@
 //  High-frequency download progress lives in its own ObservableObject so a
 //  progress tick never invalidates RootView, the installed list, the browse
 //  list or any other view observing AppState. Only the tiny leaf views that
-//  actually display progress (downloading row, queue footer, mini bar)
+//  actually display progress (downloading rows, queue footer, mini bar)
 //  subscribe to this store.
+//
+//  Up to three queue items download at the same time, so progress is kept per
+//  item in a dictionary. Values are clamped to be monotonic per item: a
+//  segmented -> single-stream fallback or out-of-order delegate callback can
+//  never move the progress bar backwards.
 //
 
 import Foundation
@@ -23,23 +28,31 @@ final class QueueProgressStore: ObservableObject {
         var speed: Double = 0         // bytes per second
     }
 
-    /// At most one item downloads at a time (processQueue is sequential).
-    @Published private(set) var active: Active?
+    /// Progress of every item currently downloading (up to three at once).
+    @Published private(set) var actives: [UUID: Active] = [:]
 
-    var activeID: UUID? { active?.id }
-    var fraction: Double { active?.fraction ?? 0 }
-    var speed: Double { active?.speed ?? 0 }
+    var activeCount: Int { actives.count }
+
+    /// Combined download speed of all concurrent downloads.
+    var totalSpeed: Double {
+        actives.values.reduce(0) { $0 + $1.speed }
+    }
 
     func begin(id: UUID) {
-        active = Active(id: id)
+        actives[id] = Active(id: id)
     }
 
     func update(id: UUID, _ progress: DownloadProgress) {
-        guard var current = active, current.id == id else { return }
-        let fraction = min(1, max(0, progress.fraction))
-        let downloaded = max(0, progress.downloaded)
-        let total = max(0, progress.total)
-        let speed = max(0, progress.speed)
+        guard var current = actives[id] else { return }
+        let incomingFraction = min(1, max(0, progress.fraction))
+        let incomingDownloaded = max(0, progress.downloaded)
+        let incomingTotal = max(0, progress.total)
+        let incomingSpeed = max(0, progress.speed)
+        // Never regress: the bar only moves forward for a given download.
+        let fraction = max(current.fraction, incomingFraction)
+        let downloaded = max(current.downloaded, incomingDownloaded)
+        let total = max(current.total, incomingTotal)
+        let speed = incomingSpeed
         guard current.fraction != fraction ||
               current.downloaded != downloaded ||
               current.total != total ||
@@ -48,20 +61,20 @@ final class QueueProgressStore: ObservableObject {
         current.downloaded = downloaded
         current.total = total
         current.speed = speed
-        active = current
+        actives[id] = current
     }
 
     func finish(id: UUID) {
-        guard active?.id == id else { return }
-        active = nil
+        guard actives[id] != nil else { return }
+        actives.removeValue(forKey: id)
     }
 
     func clear() {
-        if active != nil { active = nil }
+        guard !actives.isEmpty else { return }
+        actives.removeAll()
     }
 
     func progress(for id: UUID) -> Active? {
-        guard let active = active, active.id == id else { return nil }
-        return active
+        actives[id]
     }
 }

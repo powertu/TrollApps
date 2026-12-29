@@ -156,7 +156,10 @@ enum DownloadService {
 
         let segmentCount = Int(min(Int64(maxSegments), max(1, size / (2 * 1024 * 1024))))
         let chunk = size / Int64(segmentCount)
-        let tracker = ParallelTracker(destination: destination, count: segmentCount, onProgress: onProgress)
+        let tracker = ParallelTracker(destination: destination,
+                                      count: segmentCount,
+                                      totalSize: size,
+                                      onProgress: onProgress)
 
         return try await withCheckedThrowingContinuation { continuation in
             tracker.completion = { result in
@@ -225,6 +228,7 @@ private final class DownloadDelegate: NSObject, URLSessionDownloadDelegate {
     private var hasCompleted = false
     private var lastEmit = Date.distantPast
     private var lastPercent = -1.0
+    private var lastFraction = 0.0
     private var sampler = SpeedSampler()
 
     init(destination: URL, onProgress: @escaping (DownloadProgress) -> Void) {
@@ -284,9 +288,13 @@ private final class DownloadDelegate: NSObject, URLSessionDownloadDelegate {
                     totalBytesExpectedToWrite: Int64) {
         let now = Date()
         let speed = sampler.sample(bytes: totalBytesWritten, now: now)
-        let fraction = totalBytesExpectedToWrite > 0
+        // Fraction is high-water marked: an unknown/fluctuating expected size
+        // must never make the progress bar jump backwards.
+        let computed = totalBytesExpectedToWrite > 0
             ? min(1.0, max(0.0, Double(totalBytesWritten) / Double(totalBytesExpectedToWrite)))
-            : 0
+            : lastFraction
+        let fraction = max(lastFraction, computed)
+        lastFraction = fraction
         emit(DownloadProgress(fraction: fraction,
                               downloaded: totalBytesWritten,
                               total: max(0, totalBytesExpectedToWrite),
@@ -307,6 +315,10 @@ private final class DownloadDelegate: NSObject, URLSessionDownloadDelegate {
 private final class ParallelTracker {
     let destination: URL
     let count: Int
+    /// Full file size reported by the HEAD probe. Using it as the denominator
+    /// keeps the fraction monotonic: the old sum of *reported* segment sizes
+    /// grew as segments checked in, which made the bar bounce left and right.
+    let totalSize: Int64
     let onProgress: (DownloadProgress) -> Void
     var completion: ((Result<URL, Error>) -> Void)?
 
@@ -314,17 +326,18 @@ private final class ParallelTracker {
     private var retainedDelegates: [SegmentDelegate] = []
     private var activeTasks: [URLSessionDownloadTask] = []
     private var written: [Int: Int64] = [:]
-    private var expected: [Int: Int64] = [:]
     private var parts: [Int: URL] = [:]
     private var completedIndices = Set<Int>()
     private var firstError: Error?
     private var finalized = false
     private var lastEmit = Date.distantPast
+    private var lastFraction = 0.0
     private var sampler = SpeedSampler()
 
-    init(destination: URL, count: Int, onProgress: @escaping (DownloadProgress) -> Void) {
+    init(destination: URL, count: Int, totalSize: Int64, onProgress: @escaping (DownloadProgress) -> Void) {
         self.destination = destination
         self.count = count
+        self.totalSize = totalSize
         self.onProgress = onProgress
     }
 
@@ -343,18 +356,23 @@ private final class ParallelTracker {
     func report(index: Int, written bytes: Int64, expected total: Int64) {
         lock.lock()
         guard !finalized else { lock.unlock(); return }
-        written[index] = bytes
-        if total > 0 { expected[index] = total }
+        // Bytes per segment only ever increase; finish callbacks may report a
+        // slightly different counter than didWriteData.
+        written[index] = max(written[index] ?? 0, bytes)
         let downloaded = written.values.reduce(0, +)
-        let knownTotal = expected.values.reduce(0, +)
         let now = Date()
         let speed = sampler.sample(bytes: downloaded, now: now)
-        let fraction = knownTotal > 0 ? min(1.0, Double(downloaded) / Double(knownTotal)) : 0
+        let computed = totalSize > 0
+            ? min(1.0, Double(downloaded) / Double(totalSize))
+            : 0
+        let fraction = max(lastFraction, computed)
+        lastFraction = fraction
         let shouldEmit = now.timeIntervalSince(lastEmit) >= 0.2 || fraction >= 1
         if shouldEmit { lastEmit = now }
         lock.unlock()
 
         if shouldEmit {
+            let knownTotal = totalSize > 0 ? totalSize : max(0, total)
             let progress = DownloadProgress(fraction: fraction,
                                             downloaded: downloaded,
                                             total: knownTotal,

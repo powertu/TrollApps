@@ -258,10 +258,7 @@ private struct QueueMiniBar: View {
     }
 
     private var activeSpeed: Double {
-        guard let active = store.active,
-              let item = state.queue.first(where: { $0.id == active.id }),
-              item.phase == .downloading else { return 0 }
-        return active.speed
+        store.totalSpeed
     }
 
     private var overallProgress: Double {
@@ -269,17 +266,15 @@ private struct QueueMiniBar: View {
         var sum = 0.0
         for item in state.queue {
             switch item.phase {
-            case .finished:
+            case .finished, .installing:
                 sum += 1
             case .downloading:
-                if let active = store.active, active.id == item.id {
-                    sum += active.fraction
-                }
+                sum += store.progress(for: item.id)?.fraction ?? 0
             default:
                 break
             }
         }
-        return sum / Double(state.queue.count)
+        return min(1, sum / Double(state.queue.count))
     }
 
     var body: some View {
@@ -299,7 +294,9 @@ private struct QueueMiniBar: View {
                     .lineLimit(1)
                 HStack(spacing: 6) {
                     if state.isProcessingQueue {
-                        Text(activeItem?.name ?? "正在整理队列…")
+                        Text(store.activeCount > 1
+                             ? "正在并发下载 \(store.activeCount) 项"
+                             : (activeItem?.name ?? "正在整理队列…"))
                             .lineLimit(1)
                         if activeSpeed > 0 {
                             Text(DownloadFormat.speed(activeSpeed))

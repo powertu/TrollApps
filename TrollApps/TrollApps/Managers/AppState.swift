@@ -128,7 +128,7 @@ final class AppState: ObservableObject {
     private var resolutionFlushScheduled = false
 
     var appVersion: String {
-        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "3.9.0"
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "3.10.0"
     }
 
     init() {
@@ -793,6 +793,10 @@ final class AppState: ObservableObject {
         await processQueue()
     }
 
+    /// Maximum number of simultaneous downloads. Installations remain
+    /// serialized so TrollStore's installer never gets overlapping requests.
+    private static let maxConcurrentDownloads = 3
+
     func processQueue(onlyItemID: UUID? = nil) async {
         guard !isProcessingQueue, !queue.isEmpty else { return }
         isProcessingQueue = true
@@ -802,106 +806,36 @@ final class AppState: ObservableObject {
             isProcessingQueue = false
         }
 
-        var index = 0
-        var installedCount = 0
-        queueLoop: while index < queue.count {
-            let item = queue[index]
-            if let onlyItemID = onlyItemID, item.id != onlyItemID {
-                index += 1
-                continue
-            }
-            var removedCurrent = false
+        let targetIDs: [UUID] = queue.compactMap { (item: QueueItem) -> UUID? in
+            if let onlyItemID = onlyItemID, item.id != onlyItemID { return nil }
             switch item.action {
-            case .download, .install:
-                // All queue-only checks run concurrently; awaiting one item's task
-                // costs a single probe round-trip rather than N sequential probes.
-                if let task = upgradeTasks.removeValue(forKey: item.id) {
-                    await task.value
-                }
-                // Apply this item's probe result (and any other pending ones)
-                // before reading downloadURL / format below.
-                flushResolutions()
-                guard index < queue.count, queue[index].id == item.id else { continue queueLoop }
-                let current = queue[index]
-                guard current.downloadURL != nil else {
-                    index += 1
-                    continue
-                }
-                // Progress ticks go to the dedicated store (never AppState), so
-                // they only refresh the downloading row, footer and mini bar.
-                progressStore.begin(id: current.id)
-                updateQueueItem(current.id) {
-                    $0.phase = .downloading
-                    $0.errorMessage = nil
-                }
-                let result = await DownloadService.download(item: current,
-                                                            accelerate: accelerateDownloads) { [weak self] progress in
-                    let itemID = current.id
-                    Task { @MainActor [weak self] in
-                        self?.progressStore.update(id: itemID, progress)
-                    }
-                }
-                progressStore.finish(id: current.id)
-                switch result {
-                case .success(let fileURL):
-                    updateQueueItem(current.id) { $0.phase = .installing }
-                    let installResult = await Task.detached(priority: .userInitiated) {
-                        TrollStoreService.installPackage(at: fileURL)
-                    }.value
-                    switch installResult {
-                    case .success:
-                        installedCount += 1
-                        // Successfully installed apps leave the queue immediately.
-                        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
-                            queue.removeAll { $0.id == item.id }
-                        }
-                        pendingQueueVersions.removeValue(forKey: item.id)
-                        upgradeTasks.removeValue(forKey: item.id)?.cancel()
-                        removedCurrent = true
-                        // Keep the resolved package format (TIPA/IPA) from the source,
-                        // even though the staged file is always named .ipa.
-                    case .failure(let message):
-                        updateQueueItem(current.id) {
-                            $0.phase = .failed
-                            $0.errorMessage = message.localizedDescription
-                        }
-                        try? FileManager.default.removeItem(at: fileURL)
-                    }
-                case .failure(let message):
-                    updateQueueItem(current.id) {
-                        $0.phase = .failed
-                        $0.errorMessage = message.localizedDescription
-                    }
-                }
-
-            case .uninstall:
-                if let bundleID = item.bundleIdentifier {
-                    updateQueueItem(item.id) { $0.phase = .installing }
-                    let result = await Task.detached(priority: .userInitiated) {
-                        TrollStoreService.uninstallApp(bundleIdentifier: bundleID)
-                    }.value
-                    switch result {
-                    case .success:
-                        installedCount += 1
-                        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
-                            queue.removeAll { $0.id == item.id }
-                        }
-                        pendingQueueVersions.removeValue(forKey: item.id)
-                        upgradeTasks.removeValue(forKey: item.id)?.cancel()
-                        removedCurrent = true
-                    case .failure(let message):
-                        updateQueueItem(item.id) {
-                            $0.phase = .failed
-                            $0.errorMessage = message.localizedDescription
-                        }
-                    }
-                }
-
+            case .download, .install, .uninstall:
+                return item.id
             case .finished:
-                break
+                return nil
             }
-            if removedCurrent { continue }
-            index += 1
+        }
+        guard !targetIDs.isEmpty else { return }
+
+        // Each item runs in its own task: at most three download at once,
+        // while installation is guarded by a serial gate. No TaskGroup is used
+        // because iOS 16.1's Swift 5.7 runtime aborts inside TaskGroup::offer.
+        let downloadSlots = AsyncSemaphore(Self.maxConcurrentDownloads)
+        let installGate = AsyncMutex()
+        var tasks: [Task<Bool, Never>] = []
+        tasks.reserveCapacity(targetIDs.count)
+        for itemID in targetIDs {
+            tasks.append(Task<Bool, Never> { @MainActor [weak self] in
+                guard let self = self else { return false }
+                return await self.processQueueItem(itemID: itemID,
+                                                   downloadSlots: downloadSlots,
+                                                   installGate: installGate)
+            })
+        }
+
+        var installedCount = 0
+        for task in tasks {
+            if await task.value { installedCount += 1 }
         }
 
         if let onlyItemID = onlyItemID {
@@ -919,6 +853,108 @@ final class AppState: ObservableObject {
         } else if installedCount > 0 {
             alert = AppAlert(title: "安装完成", message: "已成功完成 \(installedCount) 项，并已从队列中移除。")
         }
+    }
+
+    /// Runs the full lifecycle of one queue item: resolve -> download (slot
+    /// limited) -> serialized install. Always hops back to the main actor
+    /// between stages; only value-type IDs are captured by child tasks.
+    @MainActor
+    private func processQueueItem(itemID: UUID,
+                                  downloadSlots: AsyncSemaphore,
+                                  installGate: AsyncMutex) async -> Bool {
+        guard let initial = queue.first(where: { $0.id == itemID }) else { return false }
+        switch initial.action {
+        case .download, .install:
+            // Queue-only checks (TIPA preference + minimum OS) already run in
+            // the background; awaiting here costs one probe round-trip.
+            if let task = upgradeTasks.removeValue(forKey: itemID) {
+                await task.value
+            }
+            // Apply this item's probe result (and any other pending ones)
+            // before reading downloadURL / format below.
+            flushResolutions()
+            guard let snapshot = queue.first(where: { $0.id == itemID }),
+                  snapshot.downloadURL != nil else { return false }
+
+            await downloadSlots.wait()
+            // Progress ticks go to the dedicated store (never AppState), so
+            // they only refresh the downloading row, footer and mini bar.
+            progressStore.begin(id: itemID)
+            updateQueueItem(itemID) {
+                $0.phase = .downloading
+                $0.errorMessage = nil
+            }
+            let result = await DownloadService.download(item: snapshot,
+                                                        accelerate: accelerateDownloads) { [weak self] progress in
+                Task { @MainActor [weak self] in
+                    self?.progressStore.update(id: itemID, progress)
+                }
+            }
+            // Release the download slot before installing so other items can
+            // start downloading immediately.
+            downloadSlots.signal()
+            progressStore.finish(id: itemID)
+            switch result {
+            case .success(let fileURL):
+                updateQueueItem(itemID) { $0.phase = .installing }
+                await installGate.acquire()
+                let installResult = await Task.detached(priority: .userInitiated) {
+                    TrollStoreService.installPackage(at: fileURL)
+                }.value
+                installGate.release()
+                switch installResult {
+                case .success:
+                    // Successfully installed apps leave the queue immediately.
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                        queue.removeAll { $0.id == itemID }
+                    }
+                    pendingQueueVersions.removeValue(forKey: itemID)
+                    upgradeTasks.removeValue(forKey: itemID)?.cancel()
+                    return true
+                    // Keep the resolved package format (TIPA/IPA) from the source,
+                    // even though the staged file is always named .ipa.
+                case .failure(let message):
+                    updateQueueItem(itemID) {
+                        $0.phase = .failed
+                        $0.errorMessage = message.localizedDescription
+                    }
+                    try? FileManager.default.removeItem(at: fileURL)
+                }
+            case .failure(let message):
+                updateQueueItem(itemID) {
+                    $0.phase = .failed
+                    $0.errorMessage = message.localizedDescription
+                }
+            }
+
+        case .uninstall:
+            if let bundleID = initial.bundleIdentifier {
+                updateQueueItem(itemID) { $0.phase = .installing }
+                await installGate.acquire()
+                let result = await Task.detached(priority: .userInitiated) {
+                    TrollStoreService.uninstallApp(bundleIdentifier: bundleID)
+                }.value
+                installGate.release()
+                switch result {
+                case .success:
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                        queue.removeAll { $0.id == itemID }
+                    }
+                    pendingQueueVersions.removeValue(forKey: itemID)
+                    upgradeTasks.removeValue(forKey: itemID)?.cancel()
+                    return true
+                case .failure(let message):
+                    updateQueueItem(itemID) {
+                        $0.phase = .failed
+                        $0.errorMessage = message.localizedDescription
+                    }
+                }
+            }
+
+        case .finished:
+            break
+        }
+        return false
     }
 
     // MARK: - Retry failed items
@@ -946,7 +982,7 @@ final class AppState: ObservableObject {
             $0.errorMessage = nil
             $0.retryCount += 1
         }
-        progressStore.clear()
+        progressStore.finish(id: id)
         if let pair = pendingVersion(for: queue[index]) {
             pendingQueueVersions[id] = pair
             startQueueChecks(for: id, app: pair.app, version: pair.version)
@@ -1000,4 +1036,74 @@ enum AppUpdateStatus: Equatable {
     case upToDate
     case updateAvailable
     case olderVersion
+}
+
+// MARK: - Async coordination primitives
+
+/// Counting semaphore for async callers (limits concurrent downloads).
+final class AsyncSemaphore: @unchecked Sendable {
+    private let lock = NSLock()
+    private var available: Int
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    init(_ value: Int) {
+        self.available = max(1, value)
+    }
+
+    func wait() async {
+        lock.lock()
+        if available > 0 {
+            available -= 1
+            lock.unlock()
+            return
+        }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            waiters.append(continuation)
+            lock.unlock()
+        }
+    }
+
+    func signal() {
+        lock.lock()
+        if waiters.isEmpty {
+            available += 1
+            lock.unlock()
+        } else {
+            let next = waiters.removeFirst()
+            lock.unlock()
+            next.resume()
+        }
+    }
+}
+
+/// Non-reentrant async mutex (serializes TrollStore install/uninstall calls).
+final class AsyncMutex: @unchecked Sendable {
+    private let lock = NSLock()
+    private var locked = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func acquire() async {
+        lock.lock()
+        if !locked {
+            locked = true
+            lock.unlock()
+            return
+        }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            waiters.append(continuation)
+            lock.unlock()
+        }
+    }
+
+    func release() {
+        lock.lock()
+        if waiters.isEmpty {
+            locked = false
+            lock.unlock()
+        } else {
+            let next = waiters.removeFirst()
+            lock.unlock()
+            next.resume()
+        }
+    }
 }
