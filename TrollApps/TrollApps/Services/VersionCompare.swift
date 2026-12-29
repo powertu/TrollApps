@@ -38,13 +38,23 @@ enum VersionCompare {
     }
 
     private static func tokenize(_ version: String) -> [Token] {
+        var text = version.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Treat "v1.2.3" and "1.2.3" as the same version.
+        if let first = text.first, (first == "v" || first == "V"),
+           let second = text.dropFirst().first, second.isNumber {
+            text.removeFirst()
+        }
         let separators = CharacterSet(charactersIn: ".-_+")
-        let parts = version.components(separatedBy: separators)
+        let parts = text.components(separatedBy: separators)
         var tokens: [Token] = []
         for part in parts {
             let chunks = part.components(separatedBy: CharacterSet.alphanumerics.inverted)
             for chunk in chunks where !chunk.isEmpty {
                 if let n = Int(chunk) {
+                    tokens.append(.number(n))
+                } else if chunk.lowercased().hasPrefix("v"),
+                          let n = Int(chunk.dropFirst()) {
+                    // "v1" segment produced by versions such as "1.0v2".
                     tokens.append(.number(n))
                 } else {
                     tokens.append(.text(chunk.lowercased()))

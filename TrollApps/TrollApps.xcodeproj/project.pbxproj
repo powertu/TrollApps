@@ -13,6 +13,7 @@
 		1875F8063CFD830189B8C557 /* FuzzySearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7CCC05ACD1EA269CAABA18F /* FuzzySearch.swift */; };
 		CD6232214B38683D5E35232F /* InstalledAppsService.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF29B4094E539619228213EC /* InstalledAppsService.swift */; };
 		4D2D4F5F1D2F78E6D687847C /* SourceService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62693886BE39072F9EEB54B9 /* SourceService.swift */; };
+		31D5764F9582ED80BE19E1E5 /* TipaRepoRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC2F6FA77AF000F8A0E8AAD0 /* TipaRepoRegistry.swift */; };
 		342AC775E33DA52E58FED332 /* TrollStoreService.swift in Sources */ = {isa = PBXBuildFile; fileRef = E05D38E736EFD9F2B54F8E2E /* TrollStoreService.swift */; };
 		5B3358E93B7AFEB66F69755D /* VersionCompare.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A04A1887AD54DE2B1AFAB23 /* VersionCompare.swift */; };
 		448D1D3ECEFB834C4E3A7116 /* TrollAppsApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 36A5D432977C5CF913CCBFD6 /* TrollAppsApp.swift */; };
@@ -42,6 +43,7 @@
 		D7CCC05ACD1EA269CAABA18F /* FuzzySearch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "FuzzySearch.swift"; sourceTree = "<group>"; };
 		AF29B4094E539619228213EC /* InstalledAppsService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "InstalledAppsService.swift"; sourceTree = "<group>"; };
 		62693886BE39072F9EEB54B9 /* SourceService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SourceService.swift"; sourceTree = "<group>"; };
+		FC2F6FA77AF000F8A0E8AAD0 /* TipaRepoRegistry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TipaRepoRegistry.swift"; sourceTree = "<group>"; };
 		E05D38E736EFD9F2B54F8E2E /* TrollStoreService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TrollStoreService.swift"; sourceTree = "<group>"; };
 		8A04A1887AD54DE2B1AFAB23 /* VersionCompare.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "VersionCompare.swift"; sourceTree = "<group>"; };
 		36A5D432977C5CF913CCBFD6 /* TrollAppsApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TrollAppsApp.swift"; sourceTree = "<group>"; };
@@ -125,6 +127,7 @@
 				D7CCC05ACD1EA269CAABA18F /* FuzzySearch.swift */,
 				AF29B4094E539619228213EC /* InstalledAppsService.swift */,
 				62693886BE39072F9EEB54B9 /* SourceService.swift */,
+				FC2F6FA77AF000F8A0E8AAD0 /* TipaRepoRegistry.swift */,
 				E05D38E736EFD9F2B54F8E2E /* TrollStoreService.swift */,
 				8A04A1887AD54DE2B1AFAB23 /* VersionCompare.swift */,
 			);
@@ -232,6 +235,7 @@
 				1875F8063CFD830189B8C557 /* FuzzySearch.swift in Sources */,
 				CD6232214B38683D5E35232F /* InstalledAppsService.swift in Sources */,
 				4D2D4F5F1D2F78E6D687847C /* SourceService.swift in Sources */,
+				31D5764F9582ED80BE19E1E5 /* TipaRepoRegistry.swift in Sources */,
 				342AC775E33DA52E58FED332 /* TrollStoreService.swift in Sources */,
 				5B3358E93B7AFEB66F69755D /* VersionCompare.swift in Sources */,
 				448D1D3ECEFB834C4E3A7116 /* TrollAppsApp.swift in Sources */,

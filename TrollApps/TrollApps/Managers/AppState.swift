@@ -128,7 +128,7 @@ final class AppState: ObservableObject {
     private var resolutionFlushScheduled = false
 
     var appVersion: String {
-        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "3.8.0"
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "3.9.0"
     }
 
     init() {
@@ -323,16 +323,19 @@ final class AppState: ObservableObject {
 
     private func computeUpdateCandidates() -> [UpdateCandidate] {
         let installed = installedApps.filter { $0.isTrollStore }
+        // Match against the merged catalogue: every source listing the same
+        // Bundle ID contributes versions, and `latestVersion` picks the newest
+        // by semantic comparison (so minor updates hidden behind a stale
+        // top-level version or an ascending `versions` array are still found).
         var byBundleID: [String: RepoApp] = [:]
-        for entry in sources {
-            for app in entry.repo.apps {
-                guard let id = app.bundleIdentifier, !id.isEmpty else { continue }
-                if byBundleID[id] == nil { byBundleID[id] = app }
-            }
+        for app in mergedApps {
+            guard let id = app.bundleIdentifier, !id.isEmpty else { continue }
+            let key = id.lowercased()
+            if byBundleID[key] == nil { byBundleID[key] = app }
         }
         var result: [UpdateCandidate] = []
         for app in installed {
-            guard let match = byBundleID[app.id],
+            guard let match = byBundleID[app.id.lowercased()],
                   let version = match.latestVersion,
                   !version.version.isEmpty,
                   VersionCompare.isNewer(version.version, than: app.version),
@@ -573,14 +576,25 @@ final class AppState: ObservableObject {
                          phase: .waiting)
     }
 
+    /// True when the package repository of `version` is already recorded as
+    /// publishing .tipa packages. Those repositories skip the minimum-OS check.
+    private func repositoryProvidesTipa(for version: AppVersion) -> Bool {
+        let candidates = SourceService.candidateURLs(for: version)
+        if let ipa = candidates.ipa.first, TipaRepoRegistry.shared.isTipaRepo(for: ipa) { return true }
+        if let tipa = candidates.tipa.first, TipaRepoRegistry.shared.isTipaRepo(for: tipa) { return true }
+        return false
+    }
+
     /// Fills in queue-only metadata (minimum OS hint, resolving phase) before
     /// the item is appended, so enqueueing N items costs one AppState emission
     /// for the whole batch instead of N separate ones.
     private func prepareQueueItem(_ item: QueueItem, app: RepoApp, version: AppVersion) -> QueueItem {
         var prepared = item
-        let rawOS = version.minOSVersion ?? app.minOSVersion
+        // Repositories known to publish .tipa skip the minimum-OS check entirely.
+        let skipOS = repositoryProvidesTipa(for: version)
+        let rawOS = skipOS ? nil : (version.minOSVersion ?? app.minOSVersion)
         prepared.minOSVersion = rawOS
-        prepared.osSatisfied = OSRequirement.isSatisfied(rawOS)
+        prepared.osSatisfied = skipOS ? nil : OSRequirement.isSatisfied(rawOS)
         prepared.errorMessage = nil
         prepared.phase = .resolving
         return prepared
@@ -630,6 +644,13 @@ final class AppState: ObservableObject {
             updatedQueue[idx].downloadURL = result.primary
             updatedQueue[idx].format = result.format
             updatedQueue[idx].fallbackDownloadURL = result.fallback
+            // A resolved .tipa package comes from a .tipa repository: drop the
+            // minimum-OS metadata now that the repository is known.
+            if result.format == .tipa ||
+                (result.primary.map { TipaRepoRegistry.shared.isTipaRepo(for: $0) } ?? false) {
+                updatedQueue[idx].minOSVersion = nil
+                updatedQueue[idx].osSatisfied = nil
+            }
             if updatedQueue[idx].phase == .resolving { updatedQueue[idx].phase = .waiting }
             changed = true
         }
@@ -640,8 +661,9 @@ final class AppState: ObservableObject {
     /// hint (never blocking) and .tipa-first package resolution.
     private func startQueueChecks(for itemID: UUID, app: RepoApp, version: AppVersion) {
         guard let idx = queue.firstIndex(where: { $0.id == itemID }) else { return }
-        let rawOS = version.minOSVersion ?? app.minOSVersion
-        let satisfied = OSRequirement.isSatisfied(rawOS)
+        let skipOS = repositoryProvidesTipa(for: version)
+        let rawOS = skipOS ? nil : (version.minOSVersion ?? app.minOSVersion)
+        let satisfied: Bool? = skipOS ? nil : OSRequirement.isSatisfied(rawOS)
         var updated = queue[idx]
         if updated.minOSVersion != rawOS || updated.osSatisfied != satisfied || updated.phase != .resolving {
             updated.minOSVersion = rawOS

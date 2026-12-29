@@ -11,6 +11,14 @@ struct WhatsNewView: View {
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
+                    section("3.9.0 小版本更新识别、TIPA 仓库记录与自动收起") {
+                        Label("修复订阅源只识别大版本更新：更新检测改为取全部版本中语义版本号最大的一个，不再依赖软件源版本数组顺序或过期的顶层 version 字段（如 1.0 → 1.0.2 的小版本更新现在可正常识别）", systemImage: "arrow.triangle.2.circlepath")
+                        Label("版本比较兼容 v 前缀与数字分段，1.0.10 正确大于 1.0.9", systemImage: "checkmark.circle")
+                        Label("记录已确认提供 .tipa 安装包的仓库名与 .ipa → .tipa 命名规则；同一仓库只筛查一次，后续版本直接按记录匹配，不再重复网络探测", systemImage: "internaldrive")
+                        Label("提供 .tipa 安装包的仓库跳过最低系统版本检查：队列项不再显示系统版本徽章与提示", systemImage: "iphone.badge.play")
+                        Label("安装队列处理完毕后半屏面板自动收起为小横条，无需手动下滑；再次点击小横条仍可重新呼出", systemImage: "rectangle.bottomthird.inset.filled")
+                        Label("从本版本起，推送 v* 标签构建的 .tipa 会自动发布到 GitHub Releases", systemImage: "shippingbox")
+                    }
                     section("3.8.0 队列半屏面板与界面流畅性") {
                         Label("下载队列改为自绘底部面板，默认半屏显示；拖动顶部小横条上滑展开、下滑收起到半屏，再下滑最小化为 Tab 栏上方的小横条（点击小横条或上滑可重新呼出）", systemImage: "rectangle.bottomthird.inset.filled")
                         Label("下载进度从 AppState 拆分到独立的 QueueProgressStore，只刷新下载行、底部进度栏与小横条，不再带动整个界面重绘", systemImage: "bolt.fill")

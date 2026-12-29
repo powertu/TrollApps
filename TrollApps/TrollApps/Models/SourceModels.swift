@@ -334,7 +334,25 @@ struct RepoApp: Codable, Identifiable, Hashable {
         return result
     }
 
-    var latestVersion: AppVersion? { availableVersions.first }
+    /// Newest version by semantic comparison. Sources do not guarantee array
+    /// order (some list versions ascending, and a stale top-level `version` can
+    /// coexist with a newer minor version in `versions`), so comparing every
+    /// entry is required to detect minor updates such as 1.0 -> 1.0.2.
+    var latestVersion: AppVersion? {
+        let all = availableVersions.filter {
+            !$0.version.isEmpty && (!$0.downloadURL.isEmpty || !$0.explicitTipaURLs.isEmpty)
+        }
+        let candidates = all.isEmpty ? availableVersions : all
+        guard !candidates.isEmpty else { return nil }
+        return candidates.max { lhs, rhs in
+            let order = VersionCompare.compare(lhs.version, rhs.version)
+            if order != 0 { return order < 0 }
+            // Same version text: prefer the entry that carries more URLs.
+            let lhsRich = (lhs.downloadURL.isEmpty ? 0 : 1) + lhs.explicitTipaURLs.count
+            let rhsRich = (rhs.downloadURL.isEmpty ? 0 : 1) + rhs.explicitTipaURLs.count
+            return lhsRich < rhsRich
+        }
+    }
 
     var osRequirementLabel: String? { OSRequirement.label(for: minOSVersion) }
 }

@@ -31,6 +31,10 @@ struct RootView: View {
     @State private var queueDetent: QueuePanelDetent = .half
     @State private var pendingDetent: QueuePanelDetent = .half
     @State private var metricsRevision = 0
+    /// Incremented whenever the panel is opened manually so a pending
+    /// auto-collapse from a finished queue never closes a panel the user
+    /// deliberately reopened.
+    @State private var autoCollapseGeneration = 0
 
     private var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
 
@@ -96,6 +100,28 @@ struct RootView: View {
                     pendingDetent = .half
                 }
             }
+            .onChange(of: state.isProcessingQueue) { processing in
+                let generation = autoCollapseGeneration &+ 1
+                autoCollapseGeneration = generation
+                guard !processing, state.activeSheet == .queue else { return }
+                // Queue processing just finished: auto-collapse the half-screen
+                // panel back to the mini bar so no manual swipe is needed.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                    guard generation == autoCollapseGeneration,
+                          !state.isProcessingQueue,
+                          state.activeSheet == .queue else { return }
+                    // Only collapse when nothing is left waiting to be processed.
+                    let hasPending = state.queue.contains {
+                        $0.phase == .waiting || $0.phase == .resolving ||
+                        $0.phase == .downloading || $0.phase == .installing
+                    }
+                    guard !hasPending else { return }
+                    withAnimation(.spring(response: 0.36, dampingFraction: 0.88)) {
+                        state.activeSheet = nil
+                        queueDetent = .half
+                    }
+                }
+            }
             // Detach from the view's task lifetime so SwiftUI tab/sheet
             // transitions cannot cancel an in-flight source refresh.
             .task {
@@ -144,6 +170,7 @@ struct RootView: View {
     // MARK: - Queue presentation
 
     private func openQueue(_ detent: QueuePanelDetent) {
+        autoCollapseGeneration &+= 1
         pendingDetent = detent
         if state.activeSheet == .queue {
             withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {

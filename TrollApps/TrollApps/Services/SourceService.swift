@@ -533,7 +533,10 @@ enum SourceService {
 
         var tipaOrder = explicitTipa
         if preferTIPA, let primaryIPA = ipa.first,
-           let api = githubReleaseAPI(for: primaryIPA) {
+           let api = githubReleaseAPI(for: primaryIPA),
+           !TipaRepoRegistry.shared.isTipaRepo(for: primaryIPA) {
+            // Repositories already recorded as publishing .tipa are matched
+            // from the registry below, so no GitHub API budget is spent again.
             let assets = await githubTipaAssets(api: api)
             tipaOrder.append(contentsOf: assets.filter { !tipaOrder.contains($0) })
         }
@@ -548,25 +551,45 @@ enum SourceService {
         let key = order.map { "\($0.0)|\($0.1.rawValue)" }.joined(separator: ";;")
             + "|\(preferTIPA ? "tipa" : "ipa")"
         if let cached = await cacheStore.resolution(for: key) {
+            if preferTIPA, cached.format == .tipa, let primaryIPA = ipa.first {
+                TipaRepoRegistry.shared.record(ipaURL: primaryIPA, tipaURL: cached.url)
+            }
             return (cached.url, cached.format)
+        }
+
+        // Known .tipa repository: match the new version directly from the
+        // recorded filename rule. Probing happens at most once per repository.
+        if preferTIPA, let primaryIPA = ipa.first,
+           TipaRepoRegistry.shared.isTipaRepo(for: primaryIPA) {
+            if let explicit = explicitTipa.first {
+                await cacheStore.setResolution(explicit, format: .tipa, for: key)
+                return (explicit, .tipa)
+            }
+            if let matched = TipaRepoRegistry.shared.matchedTipaURL(forIPA: primaryIPA) {
+                await cacheStore.setResolution(matched, format: .tipa, for: key)
+                return (matched, .tipa)
+            }
         }
 
         for (url, format) in order {
             if await urlExists(url) {
                 await cacheStore.setResolution(url, format: format, for: key)
+                if preferTIPA, format == .tipa, let primaryIPA = ipa.first, primaryIPA != url {
+                    TipaRepoRegistry.shared.record(ipaURL: primaryIPA, tipaURL: url)
+                }
                 return (url, format)
             }
         }
 
-        // No server confirmed any candidate; keep the declared URL as a last resort.
+        // No server confirmed any candidate; keep the first candidate as a last
+        // resort. It is deliberately not cached so a failed probe is never
+        // mistaken for a confirmed .tipa repository later.
         if let fallback = order.first {
-            await cacheStore.setResolution(fallback.0, format: fallback.1, for: key)
             return fallback
         }
         let primary = version.downloadURL
         if !primary.isEmpty {
             let format: PackageFormat = pathExtension(of: primary) == "tipa" ? .tipa : .ipa
-            await cacheStore.setResolution(primary, format: format, for: key)
             return (primary, format)
         }
         return nil
@@ -585,9 +608,11 @@ enum SourceService {
         for (appIndex, app) in apps.enumerated() {
             let key = app.bundleIdentifier ?? app.stableID
             guard seenBundles.insert(key).inserted else { continue }
-            guard let versionIndex = app.versions.firstIndex(where: {
-                !$0.downloadURL.isEmpty || !$0.explicitTipaURLs.isEmpty
-            }) else { continue }
+            // Use the newest version by semantic comparison, never blindly the
+            // first array entry: some sources list versions in ascending order
+            // or keep a stale top-level version.
+            guard let latest = app.latestVersion,
+                  let versionIndex = app.versions.firstIndex(where: { $0.id == latest.id }) else { continue }
             jobs.append(Job(appIndex: appIndex,
                             versionIndex: versionIndex,
                             version: app.versions[versionIndex]))

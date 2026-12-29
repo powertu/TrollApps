@@ -33,6 +33,7 @@ struct SettingsView: View {
                     Button("清除下载缓存", role: .destructive) {
                         InstalledAppsService.clearTemporaryFiles()
                         SourceService.clearResolutionCache()
+                        TipaRepoRegistry.shared.clear()
                         state.alert = AppAlert(title: "已清除", message: "临时下载文件与探测缓存已清理。")
                     }
                     Button("重置为默认软件源", role: .destructive) {
