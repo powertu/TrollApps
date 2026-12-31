@@ -59,10 +59,12 @@ enum PackageFormat: String, Codable, CaseIterable, Hashable {
 // MARK: - Version
 
 struct AppVersion: Codable, Identifiable, Hashable {
-    var id: String { "\(version)|\(downloadURL)" }
+    var id: String { "\(fullVersion)|\(downloadURL)" }
 
     var absoluteVersion: String?
     var version: String
+    /// Optional CFBundleVersion-style build number (e.g. Reza's "34676").
+    var buildVersion: String?
     var date: String?
     var localizedDescription: String?
     var downloadURL: String
@@ -83,7 +85,7 @@ struct AppVersion: Codable, Identifiable, Hashable {
     var resolvedFormat: PackageFormat?
 
     enum CodingKeys: String, CodingKey {
-        case absoluteVersion, version, date, localizedDescription, downloadURL, size
+        case absoluteVersion, version, buildVersion, date, localizedDescription, downloadURL, size
         case minOSVersion, minimumOSVersion, maxOSVersion
         case tipaURL, tipaDownloadURL, downloadURLTipa, tipa, tipaUrl
         case extraDownloadURLs = "downloadURLs"
@@ -95,6 +97,13 @@ struct AppVersion: Codable, Identifiable, Hashable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         absoluteVersion = try? c.decodeIfPresent(String.self, forKey: .absoluteVersion)
         version = (try? c.decodeIfPresent(String.self, forKey: .version)) ?? ""
+        if let value = try? c.decodeIfPresent(String.self, forKey: .buildVersion), !value.isEmpty {
+            buildVersion = value
+        } else if let value = try? c.decodeIfPresent(Double.self, forKey: .buildVersion) {
+            buildVersion = value.rounded() == value ? String(Int(value)) : String(value)
+        } else {
+            buildVersion = nil
+        }
         date = try? c.decodeIfPresent(String.self, forKey: .date)
         localizedDescription = try? c.decodeIfPresent(String.self, forKey: .localizedDescription)
         downloadURL = (try? c.decodeIfPresent(String.self, forKey: .downloadURL)) ?? ""
@@ -128,6 +137,7 @@ struct AppVersion: Codable, Identifiable, Hashable {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encodeIfPresent(absoluteVersion, forKey: .absoluteVersion)
         try c.encode(version, forKey: .version)
+        try c.encodeIfPresent(buildVersion, forKey: .buildVersion)
         try c.encodeIfPresent(date, forKey: .date)
         try c.encodeIfPresent(localizedDescription, forKey: .localizedDescription)
         try c.encode(downloadURL, forKey: .downloadURL)
@@ -145,6 +155,7 @@ struct AppVersion: Codable, Identifiable, Hashable {
     }
 
     init(version: String = "",
+         buildVersion: String? = nil,
          date: String? = nil,
          localizedDescription: String? = nil,
          downloadURL: String = "",
@@ -153,6 +164,7 @@ struct AppVersion: Codable, Identifiable, Hashable {
          tipaURL: String? = nil,
          extraDownloadURLs: [String] = []) {
         self.version = version
+        self.buildVersion = buildVersion
         self.date = date
         self.localizedDescription = localizedDescription
         self.downloadURL = downloadURL
@@ -162,9 +174,21 @@ struct AppVersion: Codable, Identifiable, Hashable {
         self.extraDownloadURLs = extraDownloadURLs
     }
 
-    var displayVersion: String {
-        (absoluteVersion?.isEmpty == false ? absoluteVersion : version) ?? "未知版本"
+    /// Full version including the parenthesized build number when the source
+    /// provides one, e.g. "13.5 (34676)". Used for both display and update
+    /// detection so build-only updates (Reza b34675 -> b34676) are detected.
+    var fullVersion: String {
+        let base = (absoluteVersion?.isEmpty == false ? absoluteVersion : version) ?? ""
+        let trimmedBase = base.trimmingCharacters(in: .whitespacesAndNewlines)
+        let displayBase = trimmedBase.isEmpty ? "未知版本" : trimmedBase
+        guard let rawBuild = buildVersion?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !rawBuild.isEmpty,
+              rawBuild != "0",
+              rawBuild != displayBase else { return displayBase }
+        return "\(displayBase) (\(rawBuild))"
     }
+
+    var displayVersion: String { fullVersion }
 
     var osRequirementLabel: String? { OSRequirement.label(for: minOSVersion) }
 
@@ -345,7 +369,7 @@ struct RepoApp: Codable, Identifiable, Hashable {
         let candidates = all.isEmpty ? availableVersions : all
         guard !candidates.isEmpty else { return nil }
         return candidates.max { lhs, rhs in
-            let order = VersionCompare.compare(lhs.version, rhs.version)
+            let order = VersionCompare.compare(lhs.fullVersion, rhs.fullVersion)
             if order != 0 { return order < 0 }
             // Same version text: prefer the entry that carries more URLs.
             let lhsRich = (lhs.downloadURL.isEmpty ? 0 : 1) + lhs.explicitTipaURLs.count
@@ -507,6 +531,8 @@ struct QueueItem: Identifiable, Equatable, Hashable {
     let id: UUID
     var action: QueueAction
     var name: String
+    /// Display version of the package being installed (used for saved file names).
+    var version: String?
     var iconURL: String
     var bundleIdentifier: String?
     var downloadURL: String?
@@ -527,6 +553,7 @@ struct QueueItem: Identifiable, Equatable, Hashable {
     init(id: UUID = UUID(),
          action: QueueAction,
          name: String,
+         version: String? = nil,
          iconURL: String = "",
          bundleIdentifier: String? = nil,
          downloadURL: String? = nil,
@@ -538,6 +565,7 @@ struct QueueItem: Identifiable, Equatable, Hashable {
         self.id = id
         self.action = action
         self.name = name
+        self.version = version
         self.iconURL = iconURL
         self.bundleIdentifier = bundleIdentifier
         self.downloadURL = downloadURL

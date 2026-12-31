@@ -11,6 +11,7 @@ struct BrowseView: View {
     @EnvironmentObject var state: AppState
     @State private var searchText = ""
     @State private var showScreenshots = false
+    @State private var showDownloads = false
     @FocusState private var isSearchFocused: Bool
 
     private var filteredApps: [RepoApp] {
@@ -60,15 +61,6 @@ struct BrowseView: View {
             .navigationTitle("浏览")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if isSearchFocused {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button("完成") {
-                            isSearchFocused = false
-                            KeyboardDismiss.hide()
-                        }
-                        .tint(.celadon)
-                    }
-                }
                 ToolbarItem(placement: .topBarLeading) {
                     Button {
                         showScreenshots.toggle()
@@ -76,6 +68,39 @@ struct BrowseView: View {
                         Image(systemName: showScreenshots ? "info.circle.fill" : "info.circle")
                     }
                 }
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    if isSearchFocused {
+                        Button("完成") {
+                            isSearchFocused = false
+                            KeyboardDismiss.hide()
+                        }
+                        .tint(.celadon)
+                    }
+                    Button {
+                        isSearchFocused = false
+                        KeyboardDismiss.hide()
+                        showDownloads = true
+                    } label: {
+                        ZStack(alignment: .topTrailing) {
+                            Image(systemName: "arrow.down.circle")
+                            if !state.downloadedFiles.isEmpty {
+                                Text("\(state.downloadedFiles.count)")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 4)
+                                    .padding(.vertical, 1)
+                                    .background(Color.red, in: Capsule())
+                                    .offset(x: 7, y: -6)
+                            }
+                        }
+                    }
+                    .accessibilityLabel("下载管理")
+                }
+            }
+            .sheet(isPresented: $showDownloads) {
+                DownloadsView()
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
             }
             .navigationDestination(for: RepoApp.self) { app in
                 AppDetailView(app: app)

@@ -136,6 +136,10 @@ struct RootView: View {
                     metricsRevision &+= 1
                 }
             }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
+                // Purge downloaded packages older than 30 days whenever the app returns.
+                state.cleanupExpiredDownloads()
+            }
 
             // MARK: Queue panel overlay (half by default)
 

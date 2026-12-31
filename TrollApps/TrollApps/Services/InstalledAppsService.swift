@@ -31,9 +31,22 @@ enum InstalledAppsService {
                 ?? (info["CFBundleName"] as? String)
                 ?? (info["CFBundleExecutable"] as? String)
                 ?? bundleID
-            let version = (info["CFBundleShortVersionString"] as? String)
-                ?? (info["CFBundleVersion"] as? String)
-                ?? "未知版本"
+            let shortVersion = (info["CFBundleShortVersionString"] as? String)?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let buildVersion = (info["CFBundleVersion"] as? String)?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let version: String
+            if let short = shortVersion, !short.isEmpty {
+                if let build = buildVersion, !build.isEmpty, build != short, build != "0" {
+                    version = "\(short) (\(build))"
+                } else {
+                    version = short
+                }
+            } else if let build = buildVersion, !build.isEmpty {
+                version = build
+            } else {
+                version = "未知版本"
+            }
 
             // TrollStore creates a `_TrollStore` sibling next to the installed .app bundle.
             let marker = bundleURL.deletingLastPathComponent().appendingPathComponent("_TrollStore")
@@ -76,6 +89,18 @@ enum InstalledAppsService {
     /// Keep this path so TrollStore's root helper can always read the staged package.
     static func temporaryDirectory() -> URL {
         URL(fileURLWithPath: "/var/mobile/.TrollApps/tmp/", isDirectory: true)
+    }
+
+    /// Copies a saved package from the app's Downloads folder into the
+    /// TrollStore staging folder so the root helper can read it while the
+    /// original downloaded file stays available for sharing.
+    static func stageForInstall(from source: URL, to staging: URL) throws {
+        let folder = staging.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        if FileManager.default.fileExists(atPath: staging.path) {
+            try FileManager.default.removeItem(at: staging)
+        }
+        try FileManager.default.copyItem(at: source, to: staging)
     }
 
     static func clearTemporaryFiles() {

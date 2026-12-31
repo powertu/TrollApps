@@ -34,8 +34,11 @@ struct SettingsView: View {
                         InstalledAppsService.clearTemporaryFiles()
                         SourceService.clearResolutionCache()
                         TipaRepoRegistry.shared.clear()
-                        state.alert = AppAlert(title: "已清除", message: "临时下载文件与探测缓存已清理。")
+                        state.alert = AppAlert(title: "已清除", message: "临时安装缓存与探测缓存已清理；已下载的安装包请到浏览页右上角「下载管理」中删除。")
                     }
+                    Text("已下载的安装包保存在浏览页右上角「下载管理」中，默认保留 \(DownloadedFilesService.retentionDays) 天，到期自动删除。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                     Button("重置为默认软件源", role: .destructive) {
                         state.resetSources()
                     }

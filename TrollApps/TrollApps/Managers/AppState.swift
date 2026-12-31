@@ -94,6 +94,8 @@ final class AppState: ObservableObject {
         }
     }
     @Published var queue: [QueueItem] = []
+    /// Saved installation packages shown in the download manager (30-day retention).
+    @Published var downloadedFiles: [DownloadedPackage] = []
     @Published var isRefreshing = false
     @Published var isProcessingQueue = false
     @Published var activeSheet: AppSheet?
@@ -128,7 +130,7 @@ final class AppState: ObservableObject {
     private var resolutionFlushScheduled = false
 
     var appVersion: String {
-        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "3.10.0"
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "3.11.0"
     }
 
     init() {
@@ -148,6 +150,7 @@ final class AppState: ObservableObject {
         appLanguage = defaults.string(forKey: "lang") ?? ""
         activeSheet = defaults.string(forKey: "appVersion") != appVersion ? .whatsNew : nil
         isInitializing = false
+        downloadedFiles = DownloadedFilesService.loadAndCleanup()
         loadInstalledApps()
     }
 
@@ -232,7 +235,7 @@ final class AppState: ObservableObject {
                     if seen.insert(versionKey).inserted { versions.append(version) }
                 }
             }
-            versions.sort { VersionCompare.compare($0.version, $1.version) > 0 }
+            versions.sort { VersionCompare.compare($0.fullVersion, $1.fullVersion) > 0 }
             merged.versions = versions
             // Top-level URLs are cleared because their synthesized version has
             // already been merged into `versions`; keeping them would duplicate it.
@@ -279,8 +282,8 @@ final class AppState: ObservableObject {
 
     private static func bestApp(in list: [RepoApp]) -> RepoApp? {
         list.max { lhs, rhs in
-            let lv = lhs.latestVersion?.version ?? lhs.version ?? ""
-            let rv = rhs.latestVersion?.version ?? rhs.version ?? ""
+            let lv = lhs.latestVersion?.fullVersion ?? lhs.version ?? ""
+            let rv = rhs.latestVersion?.fullVersion ?? rhs.version ?? ""
             let cmp = VersionCompare.compare(lv, rv)
             if cmp != 0 { return cmp < 0 }
             return appRichness(lhs) < appRichness(rhs)
@@ -338,7 +341,7 @@ final class AppState: ObservableObject {
             guard let match = byBundleID[app.id.lowercased()],
                   let version = match.latestVersion,
                   !version.version.isEmpty,
-                  VersionCompare.isNewer(version.version, than: app.version),
+                  VersionCompare.isNewer(version.fullVersion, than: app.version),
                   resolvedURL(for: version) != nil,
                   let format = resolvedFormat(for: version) else { continue }
             result.append(UpdateCandidate(bundleIdentifier: app.id,
@@ -349,6 +352,66 @@ final class AppState: ObservableObject {
                                           format: format))
         }
         return result.sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }
+    }
+
+    // MARK: - Downloaded files (download manager)
+
+    /// Records a successfully downloaded package in the persistent index.
+    private func recordDownloadedPackage(for item: QueueItem, fileURL: URL, format: PackageFormat) {
+        let fileName = fileURL.lastPathComponent
+        let attrs = try? FileManager.default.attributesOfItem(atPath: fileURL.path)
+        let size = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
+        let package = DownloadedPackage(id: UUID(),
+                                        name: item.name,
+                                        bundleIdentifier: item.bundleIdentifier,
+                                        version: item.version ?? "",
+                                        format: format,
+                                        fileName: fileName,
+                                        fileSize: size,
+                                        downloadedAt: Date(),
+                                        iconURL: item.iconURL)
+        // Re-downloading the same app + version replaces the previous entry.
+        var kept: [DownloadedPackage] = []
+        for existing in downloadedFiles {
+            let isSame: Bool
+            if let lhs = existing.bundleIdentifier, let rhs = package.bundleIdentifier {
+                isSame = lhs == rhs && existing.version == package.version
+            } else {
+                isSame = existing.name == package.name && existing.version == package.version
+            }
+            if isSame {
+                if existing.fileName != package.fileName {
+                    DownloadedFilesService.deleteFile(for: existing)
+                }
+            } else {
+                kept.append(existing)
+            }
+        }
+        var updated = kept
+        updated.insert(package, at: 0)
+        downloadedFiles = updated
+        DownloadedFilesService.save(updated)
+    }
+
+    func deleteDownloadedFile(_ id: UUID) {
+        guard let index = downloadedFiles.firstIndex(where: { $0.id == id }) else { return }
+        let package = downloadedFiles.remove(at: index)
+        DownloadedFilesService.deleteFile(for: package)
+        DownloadedFilesService.save(downloadedFiles)
+    }
+
+    /// Deletes downloads older than 30 days (also called on launch/foreground
+    /// and whenever the download manager opens).
+    func cleanupExpiredDownloads() {
+        let cleaned = DownloadedFilesService.cleanup(downloadedFiles)
+        if cleaned != downloadedFiles {
+            downloadedFiles = cleaned
+            DownloadedFilesService.save(cleaned)
+        }
+    }
+
+    func downloadedFileURL(for package: DownloadedPackage) -> URL {
+        DownloadedFilesService.fileURL(for: package)
     }
 
     func isInstalled(_ bundleID: String?) -> Bool {
@@ -369,7 +432,7 @@ final class AppState: ObservableObject {
     func updateStatus(for app: RepoApp, version: AppVersion) -> AppUpdateStatus {
         guard let bundleID = app.bundleIdentifier, isInstalled(bundleID) else { return .notInstalled }
         guard let installed = installedVersion(for: bundleID) else { return .notInstalled }
-        let candidate = version.version.isEmpty ? (app.version ?? "") : version.version
+        let candidate = version.version.isEmpty ? (app.version ?? "") : version.fullVersion
         if !candidate.isEmpty && VersionCompare.isNewer(candidate, than: installed) {
             return .updateAvailable
         }
@@ -423,7 +486,7 @@ final class AppState: ObservableObject {
             }
         }
         return options.sorted { lhs, rhs in
-            let order = VersionCompare.compare(lhs.version.version, rhs.version.version)
+            let order = VersionCompare.compare(lhs.version.fullVersion, rhs.version.fullVersion)
             if order != 0 { return order > 0 }
             if lhs.format == .tipa && rhs.format != .tipa { return true }
             if rhs.format == .tipa && lhs.format != .tipa { return false }
@@ -568,6 +631,7 @@ final class AppState: ObservableObject {
         // format / osSatisfied remain nil here: both are detected only after enqueue.
         return QueueItem(action: .download,
                          name: name,
+                         version: version.displayVersion,
                          iconURL: iconURL,
                          bundleIdentifier: bundleIdentifier,
                          downloadURL: primary,
@@ -884,7 +948,17 @@ final class AppState: ObservableObject {
                 $0.phase = .downloading
                 $0.errorMessage = nil
             }
+            let format = snapshot.format
+                ?? (SourceService.pathExtension(of: snapshot.downloadURL ?? "") == "tipa" ? .tipa : .ipa)
+            let destination = DownloadedFilesService.makeDestinationURL(
+                name: snapshot.name,
+                bundleIdentifier: snapshot.bundleIdentifier,
+                version: snapshot.version ?? "",
+                format: format,
+                existing: downloadedFiles
+            )
             let result = await DownloadService.download(item: snapshot,
+                                                        destination: destination,
                                                         accelerate: accelerateDownloads) { [weak self] progress in
                 Task { @MainActor [weak self] in
                     self?.progressStore.update(id: itemID, progress)
@@ -896,10 +970,14 @@ final class AppState: ObservableObject {
             progressStore.finish(id: itemID)
             switch result {
             case .success(let fileURL):
+                // The downloaded package stays in Documents/Downloads (download
+                // manager, 30-day retention); installing stages a temporary copy
+                // so the saved file is never removed by TrollStore's helper.
+                recordDownloadedPackage(for: snapshot, fileURL: fileURL, format: format)
                 updateQueueItem(itemID) { $0.phase = .installing }
                 await installGate.acquire()
                 let installResult = await Task.detached(priority: .userInitiated) {
-                    TrollStoreService.installPackage(at: fileURL)
+                    TrollStoreService.installSavedPackage(at: fileURL)
                 }.value
                 installGate.release()
                 switch installResult {
@@ -911,14 +989,11 @@ final class AppState: ObservableObject {
                     pendingQueueVersions.removeValue(forKey: itemID)
                     upgradeTasks.removeValue(forKey: itemID)?.cancel()
                     return true
-                    // Keep the resolved package format (TIPA/IPA) from the source,
-                    // even though the staged file is always named .ipa.
                 case .failure(let message):
                     updateQueueItem(itemID) {
                         $0.phase = .failed
                         $0.errorMessage = message.localizedDescription
                     }
-                    try? FileManager.default.removeItem(at: fileURL)
                 }
             case .failure(let message):
                 updateQueueItem(itemID) {

@@ -24,6 +24,7 @@ enum DownloadService {
     private static let probeTimeout: TimeInterval = 8
 
     static func download(item: QueueItem,
+                         destination: URL,
                          accelerate: Bool,
                          onProgress: @escaping (DownloadProgress) -> Void) async -> Result<URL, AppError> {
         var candidates: [String] = []
@@ -38,11 +39,11 @@ enum DownloadService {
             return .failure(AppError("软件源未提供下载地址"))
         }
 
+        try? FileManager.default.createDirectory(at: destination.deletingLastPathComponent(),
+                                                 withIntermediateDirectories: true)
+        let fm = FileManager.default
+
         for (index, candidate) in candidates.enumerated() {
-            // Upstream TrollApps always stages packages as <UUID>.ipa, even when
-            // the source URL is .tipa. TrollStore's helper expects this layout.
-            let destination = InstalledAppsService.temporaryDirectory()
-                .appendingPathComponent("\(item.id.uuidString).ipa")
             do {
                 if accelerate,
                    let info = try? await probeRangeSupport(for: candidate),
@@ -56,6 +57,9 @@ enum DownloadService {
                         return .success(url)
                     } catch {
                         cleanPartFiles(around: destination)
+                        if fm.fileExists(atPath: destination.path) {
+                            try? fm.removeItem(at: destination)
+                        }
                         // Range server misbehaved: retry the same URL as one stream.
                     }
                 }
@@ -63,6 +67,9 @@ enum DownloadService {
                 return .success(url)
             } catch {
                 cleanPartFiles(around: destination)
+                if fm.fileExists(atPath: destination.path) {
+                    try? fm.removeItem(at: destination)
+                }
                 if index + 1 < candidates.count {
                     onProgress(DownloadProgress(fraction: 0, downloaded: 0, total: 0, speed: 0))
                     continue

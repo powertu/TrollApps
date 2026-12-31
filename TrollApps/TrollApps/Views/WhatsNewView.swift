@@ -11,6 +11,13 @@ struct WhatsNewView: View {
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
+                    section("3.11.0 搜索重写、构建号更新检测与下载管理") {
+                        Label("重写搜索：统一不区分大小写，仅匹配应用名、Bundle ID、开发者与副标题；移除易误伤的子序列与描述匹配，收紧拼写容错并修复编辑距离越界导致的无关结果", systemImage: "magnifyingglass")
+                        Label("搜索排序按匹配质量（完全匹配 > 前缀 > 单词前缀 > 子串 > 缩写 > 容错）与字段权重综合评分，同分按名称排序", systemImage: "arrow.up.arrow.down")
+                        Label("更新检测支持小括号构建号：解析源里的 buildVersion 字段（如 Reza 的 13.5 (34676)），并与已安装应用的 CFBundleVersion 比较，构建号变动也会提示更新", systemImage: "number")
+                        Label("浏览页右上角新增「下载管理」：半屏展示已下载安装包，右滑删除、点击弹出系统分享，下载文件保存在应用文档目录", systemImage: "arrow.down.circle")
+                        Label("已下载文件默认保留 30 天，到期自动删除；启动、回到前台与打开下载管理时都会清理过期文件与残留临时文件", systemImage: "clock.arrow.circlepath")
+                    }
                     section("3.10.0 并发下载与进度条修复") {
                         Label("修复下载进度条中途左右横跳：分段下载改用文件总大小计算进度，不再累加各分段陆续上报的大小；进度按任务单调递增，Range 回退单流或回调乱序都不会让进度倒退", systemImage: "chart.line.uptrend.xyaxis")
                         Label("底部整体进度在下载完成、等待安装期间保持完成状态，不再突然回落；多个下载任务的进度与速度各自独立显示", systemImage: "arrow.up.arrow.down")

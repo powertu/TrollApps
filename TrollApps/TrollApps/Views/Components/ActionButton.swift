@@ -110,7 +110,7 @@ struct ActionButton: View {
 
     private var installVersionTitle: String {
         guard let installed = state.installedVersion(for: app.bundleIdentifier) else { return "获取" }
-        let candidate = version.version.isEmpty ? (app.version ?? "") : version.version
+        let candidate = version.version.isEmpty ? (app.version ?? "") : version.fullVersion
         let order = VersionCompare.compare(candidate, installed)
         if order > 0 { return "更新" }
         if order < 0 { return "降级安装" }

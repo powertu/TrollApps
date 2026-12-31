@@ -29,6 +29,23 @@ enum TrollStoreService {
         return .success(())
     }
 
+    /// Installs a saved package from the download manager without deleting it:
+    /// a copy is staged into the helper-readable temp folder and installed.
+    static func installSavedPackage(at savedURL: URL) -> Result<Void, AppError> {
+        let staging = InstalledAppsService.temporaryDirectory()
+            .appendingPathComponent("\(UUID().uuidString).ipa")
+        do {
+            try InstalledAppsService.stageForInstall(from: savedURL, to: staging)
+        } catch {
+            return .failure(AppError("无法暂存安装包：\(error.localizedDescription)"))
+        }
+        let result = installPackage(at: staging)
+        if case .failure = result {
+            try? FileManager.default.removeItem(at: staging)
+        }
+        return result
+    }
+
     static func uninstallApp(bundleIdentifier: String) -> Result<Void, AppError> {
         guard let helper = TATrollStoreHelperPath() else {
             return .failure(AppError("未找到 TrollStore root helper，无法卸载应用"))

@@ -799,7 +799,7 @@ enum SourceService {
         }
         let apps = appOrder.enumerated().compactMap { index, id -> RepoApp? in
             guard var app = appsByID[id] else { return nil }
-            app.versions.sort { VersionCompare.compare($0.version, $1.version) > 0 }
+            app.versions.sort { VersionCompare.compare($0.fullVersion, $1.fullVersion) > 0 }
             app.version = app.versions.first?.version
             app.sourceURL = normalizedURL
             app.stableID = "\(normalizedURL)#\(index)"

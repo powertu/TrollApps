@@ -9,6 +9,7 @@
 		27638E3013D75ADEBBE65280 /* AppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 765C451E4C406B64FDEC3E37 /* AppState.swift */; };
 		25DA857CE97AA330DE2403E6 /* QueueProgressStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55609FFF49A545FA765D7FB0 /* QueueProgressStore.swift */; };
 		DA4F73F6A1DD01B4193035C9 /* SourceModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64D1E9B55FBD2EE4B71840B9 /* SourceModels.swift */; };
+		170DEA8308BE57A6FE5E66D5 /* DownloadedFilesService.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5D7C7DC0BD7722FCEAF83FB /* DownloadedFilesService.swift */; };
 		E036B4499EEC74C99EC1910C /* DownloadService.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA14FE8FCE049C7004D278BA /* DownloadService.swift */; };
 		1875F8063CFD830189B8C557 /* FuzzySearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7CCC05ACD1EA269CAABA18F /* FuzzySearch.swift */; };
 		CD6232214B38683D5E35232F /* InstalledAppsService.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF29B4094E539619228213EC /* InstalledAppsService.swift */; };
@@ -25,6 +26,7 @@
 		EE686892FB75DAB12B6233A6 /* KeyboardDismiss.swift in Sources */ = {isa = PBXBuildFile; fileRef = C6152EBF46EBC18C056EFF14 /* KeyboardDismiss.swift */; };
 		A1070CA79D51CFF59BCEF365 /* RemoteImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37324E68D52B4F2312670076 /* RemoteImage.swift */; };
 		291295616A9E2568460BE73D /* ViewHelpers.swift in Sources */ = {isa = PBXBuildFile; fileRef = BFED9142508046CB506630CF /* ViewHelpers.swift */; };
+		9716889BD489B81FD3CAE046 /* DownloadsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98CF69C318972C217DA5BBED /* DownloadsView.swift */; };
 		CDA0641572C6973DE4AC4F7A /* InstalledView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E9559FA549DC58F6FC8AB62 /* InstalledView.swift */; };
 		D2E97CF81A2A042B9BDF3280 /* QueueView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9FADDB7EF7307B6F7A2B6F3 /* QueueView.swift */; };
 		0379D205A15FC6BC0CCAF6DD /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA064D7886625FBBCCE37D30 /* RootView.swift */; };
@@ -39,6 +41,7 @@
 		765C451E4C406B64FDEC3E37 /* AppState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppState.swift"; sourceTree = "<group>"; };
 		55609FFF49A545FA765D7FB0 /* QueueProgressStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "QueueProgressStore.swift"; sourceTree = "<group>"; };
 		64D1E9B55FBD2EE4B71840B9 /* SourceModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SourceModels.swift"; sourceTree = "<group>"; };
+		F5D7C7DC0BD7722FCEAF83FB /* DownloadedFilesService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "DownloadedFilesService.swift"; sourceTree = "<group>"; };
 		DA14FE8FCE049C7004D278BA /* DownloadService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "DownloadService.swift"; sourceTree = "<group>"; };
 		D7CCC05ACD1EA269CAABA18F /* FuzzySearch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "FuzzySearch.swift"; sourceTree = "<group>"; };
 		AF29B4094E539619228213EC /* InstalledAppsService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "InstalledAppsService.swift"; sourceTree = "<group>"; };
@@ -55,6 +58,7 @@
 		C6152EBF46EBC18C056EFF14 /* KeyboardDismiss.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "KeyboardDismiss.swift"; sourceTree = "<group>"; };
 		37324E68D52B4F2312670076 /* RemoteImage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RemoteImage.swift"; sourceTree = "<group>"; };
 		BFED9142508046CB506630CF /* ViewHelpers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ViewHelpers.swift"; sourceTree = "<group>"; };
+		98CF69C318972C217DA5BBED /* DownloadsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "DownloadsView.swift"; sourceTree = "<group>"; };
 		0E9559FA549DC58F6FC8AB62 /* InstalledView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "InstalledView.swift"; sourceTree = "<group>"; };
 		A9FADDB7EF7307B6F7A2B6F3 /* QueueView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "QueueView.swift"; sourceTree = "<group>"; };
 		AA064D7886625FBBCCE37D30 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RootView.swift"; sourceTree = "<group>"; };
@@ -123,6 +127,7 @@
 		CC0EC76756D44D3C009C81F5 /* Services */ = {
 			isa = PBXGroup;
 			children = (
+				F5D7C7DC0BD7722FCEAF83FB /* DownloadedFilesService.swift */,
 				DA14FE8FCE049C7004D278BA /* DownloadService.swift */,
 				D7CCC05ACD1EA269CAABA18F /* FuzzySearch.swift */,
 				AF29B4094E539619228213EC /* InstalledAppsService.swift */,
@@ -141,6 +146,7 @@
 				4EA716E11F5DBBA3266E6FCB /* AppDetailView.swift */,
 				A691831E32CD5CA8FE9BDA3A /* BrowseView.swift */,
 				5ED69ED434D41CDDEA20C80C /* Components */,
+				98CF69C318972C217DA5BBED /* DownloadsView.swift */,
 				0E9559FA549DC58F6FC8AB62 /* InstalledView.swift */,
 				A9FADDB7EF7307B6F7A2B6F3 /* QueueView.swift */,
 				AA064D7886625FBBCCE37D30 /* RootView.swift */,
@@ -231,6 +237,7 @@
 				27638E3013D75ADEBBE65280 /* AppState.swift in Sources */,
 				25DA857CE97AA330DE2403E6 /* QueueProgressStore.swift in Sources */,
 				DA4F73F6A1DD01B4193035C9 /* SourceModels.swift in Sources */,
+				170DEA8308BE57A6FE5E66D5 /* DownloadedFilesService.swift in Sources */,
 				E036B4499EEC74C99EC1910C /* DownloadService.swift in Sources */,
 				1875F8063CFD830189B8C557 /* FuzzySearch.swift in Sources */,
 				CD6232214B38683D5E35232F /* InstalledAppsService.swift in Sources */,
@@ -247,6 +254,7 @@
 				EE686892FB75DAB12B6233A6 /* KeyboardDismiss.swift in Sources */,
 				A1070CA79D51CFF59BCEF365 /* RemoteImage.swift in Sources */,
 				291295616A9E2568460BE73D /* ViewHelpers.swift in Sources */,
+				9716889BD489B81FD3CAE046 /* DownloadsView.swift in Sources */,
 				CDA0641572C6973DE4AC4F7A /* InstalledView.swift in Sources */,
 				D2E97CF81A2A042B9BDF3280 /* QueueView.swift in Sources */,
 				0379D205A15FC6BC0CCAF6DD /* RootView.swift in Sources */,
