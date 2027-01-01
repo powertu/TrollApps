@@ -321,7 +321,7 @@ private final class DownloadDelegate: NSObject, URLSessionDownloadDelegate {
         // Refuse packages above the size cap instead of filling the device.
         if totalBytesExpectedToWrite > PackageValidator.maximumPackageSize {
             downloadTask.cancel()
-            finish(.failure(URLError(.fileIsTooLarge)))
+            finish(.failure(URLError(.dataLengthExceedsMaximum)))
             return
         }
         let now = Date()
@@ -528,7 +528,7 @@ private final class SegmentDelegate: NSObject, URLSessionDownloadDelegate {
                     totalBytesWritten: Int64,
                     totalBytesExpectedToWrite: Int64) {
         if totalBytesExpectedToWrite > PackageValidator.maximumPackageSize {
-            tracker.finish(index: index, location: nil, error: URLError(.fileIsTooLarge))
+            tracker.finish(index: index, location: nil, error: URLError(.dataLengthExceedsMaximum))
             downloadTask.cancel()
             return
         }
