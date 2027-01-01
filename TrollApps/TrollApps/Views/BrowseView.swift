@@ -16,11 +16,9 @@ struct BrowseView: View {
 
     private var filteredApps: [RepoApp] {
         // Apps duplicated across sources are merged by Bundle ID; fuzzy ranking
-        // supports multi-token, abbreviation, typo and CJK substring queries.
-        let sorted = state.sortedMergedApps
-        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return sorted }
-        return FuzzySearch.rankApps(sorted, query: query)
+        // runs against a cached pre-normalized index and caches the last query,
+        // so a keystroke never re-folds the whole catalogue.
+        state.searchApps(searchText)
     }
 
     var body: some View {

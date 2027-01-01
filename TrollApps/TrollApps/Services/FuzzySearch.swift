@@ -12,81 +12,128 @@
 //  Every query token must match at least one field. Ranking prefers name
 //  matches, shorter/earlier matches, whole-phrase hits and alphabetical order.
 //
+//  Performance: `SearchIndex` pre-normalizes every app's searchable fields
+//  once per catalogue change, so each keystroke only scores query tokens
+//  instead of folding/diacritic-stripping/word-splitting the whole catalogue.
+//
 
 import Foundation
 
 enum FuzzySearch {
 
     private struct Field {
-        let text: String       // normalized full field
-        let words: [String]    // normalized words (camelCase split, CJK kept whole)
+        let text: String            // normalized full field
+        let words: [String]         // normalized words (camelCase split, CJK kept whole)
+        let initials: [Character]   // first character of every word
+        let latinWords: [String]    // typo-tolerance candidates (Latin only)
         let weight: Int
     }
 
-    static func rankApps(_ apps: [RepoApp], query: String) -> [RepoApp] {
-        let tokens = tokenize(query)
-        guard !tokens.isEmpty else { return apps }
-        let phrase = normalize(query)
+    private struct Entry {
+        let app: RepoApp
+        let name: String            // normalized name
+        let nameLength: Int
+        let fields: [Field]
+    }
 
-        var scored: [(score: Int, index: Int, app: RepoApp)] = []
-        scored.reserveCapacity(apps.count)
-        for (index, app) in apps.enumerated() {
-            let rawFields: [(String?, Int)] = [
-                (app.name, 300),
-                (app.bundleIdentifier, 160),
-                (app.developerName, 110),
-                (app.subtitle, 60)
-            ]
-            let fields: [Field] = rawFields.compactMap { pair -> Field? in
-                guard let text = pair.0 else { return nil }
-                let normalized = normalize(text)
-                guard !normalized.isEmpty else { return nil }
-                return Field(text: normalized, words: splitWords(text), weight: pair.1)
-            }
-            guard !fields.isEmpty else { continue }
+    /// Pre-built catalogue index. Create once per catalogue change and reuse
+    /// across keystrokes; ranking never mutates the index.
+    struct SearchIndex {
+        private let entries: [Entry]
 
-            var total = 0
-            var matchedAll = true
-            for token in tokens {
-                var best = 0
-                for field in fields {
-                    if let quality = match(token: token, field: field) {
-                        // Field weight is added per matched token so name hits
-                        // always outrank bundle id / developer / subtitle hits.
-                        best = max(best, quality + field.weight)
+        init(apps: [RepoApp]) {
+            var built: [Entry] = []
+            built.reserveCapacity(apps.count)
+            for app in apps {
+                let rawFields: [(String?, Int)] = [
+                    (app.name, 300),
+                    (app.bundleIdentifier, 160),
+                    (app.developerName, 110),
+                    (app.subtitle, 60)
+                ]
+                let fields: [Field] = rawFields.compactMap { pair -> Field? in
+                    guard let text = pair.0 else { return nil }
+                    let normalized = FuzzySearch.normalize(text)
+                    guard !normalized.isEmpty else { return nil }
+                    let words = FuzzySearch.splitWords(text)
+                    var latinCandidates = words.filter { FuzzySearch.isLatin($0) }
+                    if words.count > 1 {
+                        let joined = words.joined()
+                        if FuzzySearch.isLatin(joined) { latinCandidates.append(joined) }
                     }
+                    return Field(text: normalized,
+                                 words: words,
+                                 initials: words.compactMap { $0.first },
+                                 latinWords: latinCandidates,
+                                 weight: pair.1)
                 }
-                guard best > 0 else {
-                    matchedAll = false
-                    break
-                }
-                total += best
+                guard !fields.isEmpty else { continue }
+                built.append(Entry(app: app,
+                                   name: FuzzySearch.normalize(app.name),
+                                   nameLength: app.name.count,
+                                   fields: fields))
             }
-            guard matchedAll else { continue }
-
-            // Whole-phrase bonus: "qq music" matching the name contiguously beats
-            // the same tokens scattered across different fields.
-            if tokens.count > 1 {
-                let name = normalize(app.name)
-                if name == phrase {
-                    total += 900
-                } else if name.hasPrefix(phrase) {
-                    total += 600
-                } else if name.contains(phrase) {
-                    total += 400
-                }
-            }
-            // Prefer shorter names when scores are otherwise close.
-            total -= min(app.name.count, 60) / 4
-            scored.append((total, index, app))
+            entries = built
         }
 
-        return scored.sorted { lhs, rhs in
-            if lhs.score != rhs.score { return lhs.score > rhs.score }
-            let order = lhs.app.name.localizedCaseInsensitiveCompare(rhs.app.name)
-            if order != .orderedSame { return order == .orderedAscending }
-            return lhs.index < rhs.index
-        }.map(\.app)
+        /// Number of indexed apps (apps with no searchable field are skipped).
+        var count: Int { entries.count }
+
+        func rank(query: String) -> [RepoApp] {
+            let tokens = FuzzySearch.tokenize(query)
+            guard !tokens.isEmpty else { return entries.map(\.app) }
+            let phrase = FuzzySearch.normalize(query)
+
+            var scored: [(score: Int, index: Int, app: RepoApp)] = []
+            scored.reserveCapacity(entries.count)
+            for (index, entry) in entries.enumerated() {
+                var total = 0
+                var matchedAll = true
+                for token in tokens {
+                    var best = 0
+                    for field in entry.fields {
+                        if let quality = FuzzySearch.match(token: token, field: field) {
+                            // Field weight is added per matched token so name hits
+                            // always outrank bundle id / developer / subtitle hits.
+                            best = max(best, quality + field.weight)
+                        }
+                    }
+                    guard best > 0 else {
+                        matchedAll = false
+                        break
+                    }
+                    total += best
+                }
+                guard matchedAll else { continue }
+
+                // Whole-phrase bonus: "qq music" matching the name contiguously beats
+                // the same tokens scattered across different fields.
+                if tokens.count > 1 {
+                    if entry.name == phrase {
+                        total += 900
+                    } else if entry.name.hasPrefix(phrase) {
+                        total += 600
+                    } else if entry.name.contains(phrase) {
+                        total += 400
+                    }
+                }
+                // Prefer shorter names when scores are otherwise close.
+                total -= min(entry.nameLength, 60) / 4
+                scored.append((total, index, entry.app))
+            }
+
+            return scored.sorted { lhs, rhs in
+                if lhs.score != rhs.score { return lhs.score > rhs.score }
+                let order = lhs.app.name.localizedCaseInsensitiveCompare(rhs.app.name)
+                if order != .orderedSame { return order == .orderedAscending }
+                return lhs.index < rhs.index
+            }.map(\.app)
+        }
+    }
+
+    /// Convenience for one-off queries. Prefer a cached `SearchIndex` in hot paths.
+    static func rankApps(_ apps: [RepoApp], query: String) -> [RepoApp] {
+        SearchIndex(apps: apps).rank(query: query)
     }
 
     // MARK: - Normalization
@@ -157,8 +204,8 @@ enum FuzzySearch {
             return 700 - min(offset, 60) / 2
         }
         // Word-initials abbreviation for multi-word fields, 2+ characters.
-        if token.count >= 2, field.words.count >= 2 {
-            let initials = String(field.words.compactMap { $0.first })
+        if token.count >= 2, field.initials.count >= 2, field.words.count >= 2 {
+            let initials = String(field.initials)
             if initials == token { return 620 }
             if initials.hasPrefix(token) {
                 return 560 - min(initials.count - token.count, 20) * 4
@@ -170,15 +217,10 @@ enum FuzzySearch {
     }
 
     private static func typoScore(token: String, field: Field) -> Int? {
-        guard token.count >= 4, isLatin(token) else { return nil }
+        guard token.count >= 4, isLatin(token), !field.latinWords.isEmpty else { return nil }
         let maxDistance = token.count >= 7 ? 2 : 1
-        var candidates = field.words.filter { isLatin($0) }
-        if field.words.count > 1 {
-            let joined = field.words.joined()
-            if isLatin(joined) { candidates.append(joined) }
-        }
         var best = 0
-        for candidate in candidates {
+        for candidate in field.latinWords {
             guard abs(candidate.count - token.count) <= maxDistance else { continue }
             guard let d = editDistance(token, candidate, maxDistance: maxDistance) else { continue }
             let score = 520 - d * 70 - min(abs(candidate.count - token.count), 6) * 8

@@ -240,7 +240,11 @@ enum SourceService {
     static func normalizeURL(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "" }
-        if trimmed.contains("://") { return trimmed }
+        let lower = trimmed.lowercased()
+        if lower.hasPrefix("https://") || lower.hasPrefix("http://") { return trimmed }
+        // Reject every other scheme (file://, javascript:, ftp:// ...) instead
+        // of handing attacker-controlled schemes to URLSession or WebKit.
+        if trimmed.contains("://") { return "" }
         return "https://" + trimmed
     }
 
@@ -383,7 +387,7 @@ enum SourceService {
                 return []
             }
             let urls = assets.compactMap { $0["browser_download_url"] as? String }
-                .filter { pathExtension(of: $0) == "tipa" }
+                .filter { pathExtension(of: $0) == "tipa" && $0.lowercased().hasPrefix("https://") }
             await cacheStore.setGithubAssets(urls, for: api)
             return urls
         } catch {
@@ -463,7 +467,7 @@ enum SourceService {
     private static func probeUnbounded(_ urlString: String) async -> Bool {
         let normalized = normalizeURL(urlString)
         guard let url = URL(string: normalized),
-              (url.scheme == "https" || url.scheme == "http") else { return false }
+              url.scheme?.lowercased() == "https" else { return false }
         if let cached = await cacheStore.probe(for: normalized) { return cached }
 
         var request = URLRequest(url: url)
@@ -671,8 +675,15 @@ enum SourceService {
 
     // MARK: - Fetch
 
+    /// Upper bound for a source payload; a hostile or misconfigured server
+    /// must not be able to exhaust memory with a huge JSON document.
+    private static let maxSourceBytes = 32 * 1024 * 1024
+
     /// Decodes AltStore / SideStore / LCSign-compatible JSON (object or bare app array).
     private static func decodeRepo(_ data: Data, normalized: String) throws -> Repo {
+        guard data.count <= maxSourceBytes else {
+            throw URLError(.dataLengthExceedsMaximum)
+        }
         var repo: Repo
         let firstMeaningful = data.first { !($0 == 0x20 || $0 == 0x09 || $0 == 0x0A || $0 == 0x0D) }
         if firstMeaningful == UInt8(ascii: "[") {
@@ -851,9 +862,11 @@ enum SourceService {
     /// Network failures fall back to the last good snapshot instead of breaking the source.
     static func fetchSourceRaw(url rawURL: String) async throws -> Repo {
         let normalized = normalizeURL(rawURL)
+        // Sources are fetched over HTTPS only: a tampered or downgraded source
+        // list could otherwise inject arbitrary package URLs.
         guard let url = URL(string: normalized),
-              (url.scheme == "https" || url.scheme == "http") else {
-            throw URLError(.badURL)
+              url.scheme?.lowercased() == "https" else {
+            throw URLError(.unsupportedURL)
         }
         let cacheURL = sourceCacheURL(for: normalized)
         let cachedData = cacheURL.flatMap { try? Data(contentsOf: $0) }

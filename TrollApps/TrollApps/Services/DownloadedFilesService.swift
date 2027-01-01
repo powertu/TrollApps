@@ -51,8 +51,22 @@ enum DownloadedFilesService {
     }
 
     static func load() -> [DownloadedPackage] {
-        guard let data = try? Data(contentsOf: indexURL()) else { return [] }
-        return (try? JSONDecoder().decode([DownloadedPackage].self, from: data)) ?? []
+        guard let data = try? Data(contentsOf: indexURL()),
+              let items = try? JSONDecoder().decode([DownloadedPackage].self, from: data) else { return [] }
+        // The index lives on disk: never trust a persisted file name that
+        // could escape the Downloads folder (path traversal via "../").
+        return items.filter { isSafeFileName($0.fileName) }
+    }
+
+    /// True when `name` is a single path component that resolves directly
+    /// inside the Downloads folder.
+    static func isSafeFileName(_ name: String) -> Bool {
+        guard !name.isEmpty, name != ".", name != ".." else { return false }
+        guard !name.contains("/"), !name.contains("\\"), !name.contains("\0") else { return false }
+        guard (name as NSString).lastPathComponent == name else { return false }
+        let directory = self.directory().standardizedFileURL
+        let candidate = directory.appendingPathComponent(name).standardizedFileURL
+        return candidate.deletingLastPathComponent().path == directory.path
     }
 
     static func save(_ items: [DownloadedPackage]) {
@@ -81,6 +95,7 @@ enum DownloadedFilesService {
         var kept: [DownloadedPackage] = []
         var keptNames = Set<String>()
         for item in items {
+            guard isSafeFileName(item.fileName) else { continue }
             let url = fileURL(for: item)
             let exists = fm.fileExists(atPath: url.path)
             let expired = now.timeIntervalSince(item.downloadedAt) > maxAge

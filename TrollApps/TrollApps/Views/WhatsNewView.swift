@@ -11,6 +11,14 @@ struct WhatsNewView: View {
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
+                    section("3.12.0 性能与安全加固") {
+                        Label("搜索改为预构建索引并缓存上次查询结果：所有应用的名称、Bundle ID、开发者与副标题只做一次归一化与分词，输入时只对查询词打分，匹配与排序规则保持不变", systemImage: "magnifyingglass")
+                        Label("图标与截图改用自建图片管线：内存缓存解码后的缩略图、同一地址并发请求去重、按显示像素降采样，滚动列表不再反复下载与解码原图", systemImage: "photo.on.rectangle.angled")
+                        Label("缓存可更新列表映射、订阅源排序与详情页历史版本，详情页版本列表一次计算完成，减少视图刷新时的重复计算", systemImage: "bolt.fill")
+                        Label("下载完成后校验安装包：必须为合法 ZIP 结构且包含 Payload/ 目录，拒绝错误页面、截断文件与伪装包；安装包大小上限 4 GB", systemImage: "checkmark.shield")
+                        Label("软件源、安装包探测与下载仅允许 HTTPS；下载重定向若试图降级到 HTTP 会被拦截", systemImage: "lock.shield")
+                        Label("安全加固：限制软件源 JSON（32 MB）与图片体积；下载管理索引的文件名增加路径穿越校验；安装暂存目录权限收紧为 0700", systemImage: "lock")
+                    }
                     section("3.11.0 搜索重写、构建号更新检测与下载管理") {
                         Label("重写搜索：统一不区分大小写，仅匹配应用名、Bundle ID、开发者与副标题；移除易误伤的子序列与描述匹配，收紧拼写容错并修复编辑距离越界导致的无关结果", systemImage: "magnifyingglass")
                         Label("搜索排序按匹配质量（完全匹配 > 前缀 > 单词前缀 > 子串 > 缩写 > 容错）与字段权重综合评分，同分按名称排序", systemImage: "arrow.up.arrow.down")

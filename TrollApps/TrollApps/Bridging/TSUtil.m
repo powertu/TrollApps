@@ -34,7 +34,8 @@ int TASpawnRoot(NSString *path, NSArray<NSString *> *arguments) {
     }
 
     for (NSUInteger i = 0; i < argCount; i++) {
-        argsC[i] = strdup(args[i].UTF8String);
+        const char *utf8 = args[i].UTF8String;
+        argsC[i] = utf8 ? strdup(utf8) : NULL;
         if (!argsC[i]) {
             for (NSUInteger j = 0; j < i; j++) { free(argsC[j]); }
             free(argsC);
@@ -69,16 +70,23 @@ int TASpawnRoot(NSString *path, NSArray<NSString *> *arguments) {
     }
 
     int status = -200;
+    pid_t waited = -1;
     do {
-        if (waitpid(pid, &status, 0) != -1) {
-            NSLog(@"[TrollApps] Child status %d", WEXITSTATUS(status));
-        } else {
-            perror("waitpid");
-            return -222;
-        }
-    } while (!WIFEXITED(status) && !WIFSIGNALED(status));
-
-    return WEXITSTATUS(status);
+        waited = waitpid(pid, &status, 0);
+    } while (waited == -1 && errno == EINTR);
+    if (waited == -1) {
+        perror("waitpid");
+        return -222;
+    }
+    if (WIFEXITED(status)) {
+        NSLog(@"[TrollApps] Child exited with status %d", WEXITSTATUS(status));
+        return WEXITSTATUS(status);
+    }
+    if (WIFSIGNALED(status)) {
+        NSLog(@"[TrollApps] Child terminated by signal %d", WTERMSIG(status));
+        return 128 + WTERMSIG(status);
+    }
+    return -200;
 }
 
 NSArray<NSURL *> *TAAllInstalledBundleURLs(void) {

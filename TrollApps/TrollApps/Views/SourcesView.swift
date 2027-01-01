@@ -17,10 +17,7 @@ struct SourcesView: View {
     @FocusState private var isInputFocused: Bool
 
     private var sortedSources: [SourceEntry] {
-        state.sources.sorted {
-            ($0.repo.name ?? SourceService.displayHost(for: $0.url))
-                .localizedCaseInsensitiveCompare($1.repo.name ?? SourceService.displayHost(for: $1.url)) == .orderedAscending
-        }
+        state.sortedSources
     }
 
     private var totalApps: Int {

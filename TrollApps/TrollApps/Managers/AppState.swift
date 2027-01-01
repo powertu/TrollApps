@@ -84,13 +84,21 @@ final class AppState: ObservableObject {
         didSet {
             cachedMergedApps = nil
             cachedSortedMergedApps = nil
+            cachedSortedSources = nil
             cachedUpdateCandidates = nil
+            cachedUpdateCandidatesByBundleID = nil
+            cachedVersionOptions.removeAll()
+            cachedSearchIndex = nil
+            cachedSearchQuery = nil
+            cachedSearchResults = []
         }
     }
     @Published var installedApps: [InstalledApp] = [] {
         didSet {
             cachedSortedTrollStoreApps = nil
             cachedUpdateCandidates = nil
+            cachedUpdateCandidatesByBundleID = nil
+            cachedVersionOptions.removeAll()
         }
     }
     @Published var queue: [QueueItem] = []
@@ -116,8 +124,14 @@ final class AppState: ObservableObject {
     // SwiftUI body evaluation (previously recomputed dozens of times per tick).
     private var cachedMergedApps: [RepoApp]?
     private var cachedSortedMergedApps: [RepoApp]?
+    private var cachedSortedSources: [SourceEntry]?
     private var cachedUpdateCandidates: [UpdateCandidate]?
+    private var cachedUpdateCandidatesByBundleID: [String: UpdateCandidate]?
     private var cachedSortedTrollStoreApps: [InstalledApp]?
+    private var cachedVersionOptions: [String: [VersionOption]] = [:]
+    private var cachedSearchIndex: FuzzySearch.SearchIndex?
+    private var cachedSearchQuery: String?
+    private var cachedSearchResults: [RepoApp] = []
 
     /// Package resolution results waiting to be written into `queue` as one
     /// batched AppState emission (keyed by queue item ID).
@@ -130,7 +144,7 @@ final class AppState: ObservableObject {
     private var resolutionFlushScheduled = false
 
     var appVersion: String {
-        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "3.11.0"
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "3.12.0"
     }
 
     init() {
@@ -211,6 +225,34 @@ final class AppState: ObservableObject {
         }
         cachedSortedMergedApps = result
         return result
+    }
+
+    /// Subscribed sources sorted by display name (cached per source change so
+    /// the Sources tab does not re-sort on every body evaluation).
+    var sortedSources: [SourceEntry] {
+        if let cached = cachedSortedSources { return cached }
+        let result = sources.sorted {
+            ($0.repo.name ?? SourceService.displayHost(for: $0.url))
+                .localizedCaseInsensitiveCompare($1.repo.name ?? SourceService.displayHost(for: $1.url)) == .orderedAscending
+        }
+        cachedSortedSources = result
+        return result
+    }
+
+    /// Browse-tab search: the normalized search index and the last query's
+    /// results are cached, so a keystroke only ranks tokens and unrelated state
+    /// changes (e.g. queue progress) cost a single equality check.
+    func searchApps(_ rawQuery: String) -> [RepoApp] {
+        let query = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return sortedMergedApps }
+        if cachedSearchQuery == query { return cachedSearchResults }
+        if cachedSearchIndex == nil {
+            cachedSearchIndex = FuzzySearch.SearchIndex(apps: sortedMergedApps)
+        }
+        let results = cachedSearchIndex?.rank(query: query) ?? []
+        cachedSearchQuery = query
+        cachedSearchResults = results
+        return results
     }
 
     private func computeMergedApps() -> [RepoApp] {
@@ -314,7 +356,10 @@ final class AppState: ObservableObject {
     }
 
     var updateCandidatesByBundleID: [String: UpdateCandidate] {
-        Dictionary(updateCandidates.map { ($0.bundleIdentifier, $0) }, uniquingKeysWith: { first, _ in first })
+        if let cached = cachedUpdateCandidatesByBundleID { return cached }
+        let result = Dictionary(updateCandidates.map { ($0.bundleIdentifier, $0) }, uniquingKeysWith: { first, _ in first })
+        cachedUpdateCandidatesByBundleID = result
+        return result
     }
 
     var updateCandidates: [UpdateCandidate] {
@@ -462,6 +507,10 @@ final class AppState: ObservableObject {
     /// sorted newest first so historical versions can be selected in the detail view.
     func versions(for bundleIdentifier: String?, preferredApp: RepoApp? = nil) -> [VersionOption] {
         guard let bundleID = bundleIdentifier, !bundleID.isEmpty else { return [] }
+        // Detail views read this on every body evaluation: reuse the sorted
+        // result until the catalogue changes.
+        let cacheKey = "\(bundleID.lowercased())|\(preferredApp?.stableID ?? "")"
+        if let cached = cachedVersionOptions[cacheKey] { return cached }
         var entries: [(app: RepoApp, sourceName: String, sourceURL: String)] = []
         if let preferredApp = preferredApp {
             entries.append((preferredApp, "当前应用", ""))
@@ -485,13 +534,15 @@ final class AppState: ObservableObject {
                                              sourceURL: item.sourceURL))
             }
         }
-        return options.sorted { lhs, rhs in
+        let sorted = options.sorted { lhs, rhs in
             let order = VersionCompare.compare(lhs.version.fullVersion, rhs.version.fullVersion)
             if order != 0 { return order > 0 }
             if lhs.format == .tipa && rhs.format != .tipa { return true }
             if rhs.format == .tipa && lhs.format != .tipa { return false }
             return lhs.sourceName < rhs.sourceName
         }
+        cachedVersionOptions[cacheKey] = sorted
+        return sorted
     }
 
     func hasQueuedItem(_ bundleID: String?) -> Bool {

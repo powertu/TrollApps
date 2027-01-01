@@ -97,6 +97,8 @@ enum InstalledAppsService {
     static func stageForInstall(from source: URL, to staging: URL) throws {
         let folder = staging.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        // Only the app (and root) may read staged packages while they wait.
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
         if FileManager.default.fileExists(atPath: staging.path) {
             try FileManager.default.removeItem(at: staging)
         }

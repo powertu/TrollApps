@@ -18,20 +18,21 @@ struct AppDetailView: View {
     private var options: [VersionOption] {
         state.versions(for: app.bundleIdentifier, preferredApp: app)
     }
-    private var currentOption: VersionOption? {
-        options.first { $0.id == selectedVersionID } ?? options.first
-    }
 
     var body: some View {
-        ScrollView {
+        // Resolve the version list once per body evaluation instead of
+        // repeating the lookup in the header, notes and history sections.
+        let options = self.options
+        let current = options.first { $0.id == selectedVersionID } ?? options.first
+        return ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                header
+                header(current)
                 if let subtitle = app.subtitle, !subtitle.isEmpty {
                     Text(subtitle)
                         .font(.subheadline)
                         .cardStyle()
                 }
-                if let option = currentOption,
+                if let option = current,
                    let notes = option.version.localizedDescription, !notes.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("更新日志")
@@ -47,7 +48,7 @@ struct AppDetailView: View {
                     .cardStyle()
                 }
                 if options.count > 1 {
-                    versionHistory
+                    versionHistory(options, current: current)
                 }
                 if !app.screenshotURLs.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -80,7 +81,7 @@ struct AppDetailView: View {
         }
     }
 
-    private var header: some View {
+    private func header(_ current: VersionOption?) -> some View {
         HStack(alignment: .top, spacing: 12) {
             RemoteImage(urlString: app.iconURL, size: 96, cornerRadius: 22)
             VStack(alignment: .leading, spacing: 5) {
@@ -89,13 +90,13 @@ struct AppDetailView: View {
                 Text(app.developerName ?? "未知开发者")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
-                if let option = currentOption {
+                if let option = current {
                     Text(option.displayVersion)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
                 HStack(spacing: 8) {
-                    if let option = currentOption {
+                    if let option = current {
                         ActionButton(app: option.app,
                                      version: option.version,
                                      allowInstallAnyVersion: true)
@@ -108,7 +109,7 @@ struct AppDetailView: View {
         .padding(.vertical, 4)
     }
 
-    private var versionHistory: some View {
+    private func versionHistory(_ options: [VersionOption], current: VersionOption?) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("可选历史版本 (\(options.count))")
                 .font(.headline)
@@ -123,7 +124,7 @@ struct AppDetailView: View {
                             .lineLimit(1)
                     }
                     Spacer(minLength: 4)
-                    Button(option.id == currentOption?.id ? "已选" : "选择") {
+                    Button(option.id == current?.id ? "已选" : "选择") {
                         selectedVersionID = option.id
                     }
                     .buttonStyle(.bordered)

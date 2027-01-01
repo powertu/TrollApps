@@ -44,27 +44,54 @@ enum DownloadService {
         let fm = FileManager.default
 
         for (index, candidate) in candidates.enumerated() {
+            // Security: only HTTPS package URLs are accepted. Plain HTTP is
+            // blocked by App Transport Security anyway; refusing it explicitly
+            // stops a tampered source from downgrading the download.
+            guard let url = URL(string: candidate),
+                  url.scheme?.lowercased() == "https" else {
+                if index + 1 < candidates.count {
+                    onProgress(DownloadProgress(fraction: 0, downloaded: 0, total: 0, speed: 0))
+                    continue
+                }
+                return .failure(AppError("下载失败：仅支持 HTTPS 安装包地址"))
+            }
             do {
+                let downloaded: URL
                 if accelerate,
-                   let info = try? await probeRangeSupport(for: candidate),
+                   let info = try? await probeRangeSupport(for: url),
                    info.supportsRange,
                    info.size >= minParallelSize {
                     do {
-                        let url = try await downloadSegmented(candidate,
-                                                              size: info.size,
-                                                              to: destination,
-                                                              onProgress: onProgress)
-                        return .success(url)
+                        downloaded = try await downloadSegmented(url,
+                                                                 size: info.size,
+                                                                 to: destination,
+                                                                 onProgress: onProgress)
                     } catch {
                         cleanPartFiles(around: destination)
                         if fm.fileExists(atPath: destination.path) {
                             try? fm.removeItem(at: destination)
                         }
                         // Range server misbehaved: retry the same URL as one stream.
+                        downloaded = try await performDownload(url, to: destination, onProgress: onProgress)
                     }
+                } else {
+                    downloaded = try await performDownload(url, to: destination, onProgress: onProgress)
                 }
-                let url = try await performDownload(candidate, to: destination, onProgress: onProgress)
-                return .success(url)
+
+                // Reject HTML error pages, truncated files and archives without
+                // the IPA Payload/ layout before the package is stored or handed
+                // to TrollStore's root helper.
+                do {
+                    try PackageValidator.validatePackage(at: downloaded)
+                    return .success(downloaded)
+                } catch let validationError as AppError {
+                    try? fm.removeItem(at: downloaded)
+                    if index + 1 < candidates.count {
+                        onProgress(DownloadProgress(fraction: 0, downloaded: 0, total: 0, speed: 0))
+                        continue
+                    }
+                    return .failure(validationError)
+                }
             } catch {
                 cleanPartFiles(around: destination)
                 if fm.fileExists(atPath: destination.path) {
@@ -87,9 +114,8 @@ enum DownloadService {
         let supportsRange: Bool
     }
 
-    private static func probeRangeSupport(for urlString: String) async throws -> RangeInfo? {
-        guard let url = URL(string: urlString),
-              (url.scheme == "https" || url.scheme == "http") else { return nil }
+    private static func probeRangeSupport(for url: URL) async throws -> RangeInfo? {
+        guard url.scheme?.lowercased() == "https" else { return nil }
         var request = URLRequest(url: url)
         request.httpMethod = "HEAD"
         request.timeoutInterval = probeTimeout
@@ -99,7 +125,7 @@ enum DownloadService {
               (200...299).contains(http.statusCode) else { return nil }
         let size = http.value(forHTTPHeaderField: "Content-Length").flatMap { Int64($0) }
             ?? http.expectedContentLength
-        guard size > 0 else { return nil }
+        guard size > 0, size <= PackageValidator.maximumPackageSize else { return nil }
         let ranges = http.value(forHTTPHeaderField: "Accept-Ranges")?.lowercased() ?? ""
         return RangeInfo(size: size, supportsRange: ranges.contains("bytes"))
     }
@@ -126,12 +152,11 @@ enum DownloadService {
 
     // MARK: - Single stream fallback
 
-    private static func performDownload(_ urlString: String,
+    private static func performDownload(_ url: URL,
                                         to destination: URL,
                                         onProgress: @escaping (DownloadProgress) -> Void) async throws -> URL {
-        guard let url = URL(string: urlString),
-              (url.scheme == "https" || url.scheme == "http") else {
-            throw URLError(.badURL)
+        guard url.scheme?.lowercased() == "https" else {
+            throw URLError(.unsupportedURL)
         }
 
         let delegate = DownloadDelegate(destination: destination, onProgress: onProgress)
@@ -152,11 +177,11 @@ enum DownloadService {
 
     // MARK: - Multi-connection segmented download
 
-    private static func downloadSegmented(_ urlString: String,
+    private static func downloadSegmented(_ url: URL,
                                           size: Int64,
                                           to destination: URL,
                                           onProgress: @escaping (DownloadProgress) -> Void) async throws -> URL {
-        guard let url = URL(string: urlString) else { throw URLError(.badURL) }
+        guard url.scheme?.lowercased() == "https" else { throw URLError(.unsupportedURL) }
         let folder = destination.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         cleanPartFiles(around: destination)
@@ -293,6 +318,12 @@ private final class DownloadDelegate: NSObject, URLSessionDownloadDelegate {
                     didWriteData bytesWritten: Int64,
                     totalBytesWritten: Int64,
                     totalBytesExpectedToWrite: Int64) {
+        // Refuse packages above the size cap instead of filling the device.
+        if totalBytesExpectedToWrite > PackageValidator.maximumPackageSize {
+            downloadTask.cancel()
+            finish(.failure(URLError(.fileIsTooLarge)))
+            return
+        }
         let now = Date()
         let speed = sampler.sample(bytes: totalBytesWritten, now: now)
         // Fraction is high-water marked: an unknown/fluctuating expected size
@@ -313,6 +344,20 @@ private final class DownloadDelegate: NSObject, URLSessionDownloadDelegate {
                     didCompleteWithError error: Error?) {
         if let error = error {
             finish(.failure(error))
+        }
+    }
+
+    /// Security: block redirects that would downgrade HTTPS to HTTP (or to any
+    /// non-HTTPS scheme) during a package download.
+    func urlSession(_ session: URLSession,
+                    task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        if request.url?.scheme?.lowercased() == "https" {
+            completionHandler(request)
+        } else {
+            completionHandler(nil)
         }
     }
 }
@@ -482,6 +527,11 @@ private final class SegmentDelegate: NSObject, URLSessionDownloadDelegate {
                     didWriteData bytesWritten: Int64,
                     totalBytesWritten: Int64,
                     totalBytesExpectedToWrite: Int64) {
+        if totalBytesExpectedToWrite > PackageValidator.maximumPackageSize {
+            tracker.finish(index: index, location: nil, error: URLError(.fileIsTooLarge))
+            downloadTask.cancel()
+            return
+        }
         tracker.report(index: index,
                        written: totalBytesWritten,
                        expected: totalBytesExpectedToWrite)
@@ -517,5 +567,18 @@ private final class SegmentDelegate: NSObject, URLSessionDownloadDelegate {
             tracker.finish(index: index, location: nil, error: error)
         }
         session.finishTasksAndInvalidate()
+    }
+
+    /// Security: segmented downloads never follow a redirect away from HTTPS.
+    func urlSession(_ session: URLSession,
+                    task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        if request.url?.scheme?.lowercased() == "https" {
+            completionHandler(request)
+        } else {
+            completionHandler(nil)
+        }
     }
 }
